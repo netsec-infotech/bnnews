@@ -110,6 +110,18 @@ async function main() {
     { name: 'ABP Asmita - મનોરંજન (Entertainment)', feedUrl: 'https://gujarati.abplive.com/entertainment/feed', websiteUrl: 'https://gujarati.abplive.com/entertainment', categorySlug: 'entertainment', attributionName: 'ABP Asmita' },
     { name: 'ABP Asmita - રમતગમત (Sports)', feedUrl: 'https://gujarati.abplive.com/sports/feed', websiteUrl: 'https://gujarati.abplive.com/sports', categorySlug: 'sports', attributionName: 'ABP Asmita' },
     { name: 'OneIndia Gujarati News', feedUrl: 'https://gujarati.oneindia.com/rss/gujarati-news-fb.xml', websiteUrl: 'https://gujarati.oneindia.com', categorySlug: 'entertainment', attributionName: 'OneIndia Gujarati' },
+    { name: 'Divya Bhaskar - ગુજરાત', feedUrl: 'https://www.divyabhaskar.co.in/rss-v1--category-1035.xml', websiteUrl: 'https://www.divyabhaskar.co.in', categorySlug: 'gujarat', attributionName: 'Divya Bhaskar' },
+    { name: 'Divya Bhaskar - ભારત', feedUrl: 'https://www.divyabhaskar.co.in/rss-v1--category-1037.xml', websiteUrl: 'https://www.divyabhaskar.co.in', categorySlug: 'india', attributionName: 'Divya Bhaskar' },
+    { name: 'Gujarat Samachar - મુખ્ય સમાચાર', feedUrl: 'https://news.google.com/rss/search?q=site:gujaratsamachar.com&hl=gu&gl=IN&ceid=IN:gu', websiteUrl: 'https://www.gujaratsamachar.com', categorySlug: 'gujarat', attributionName: 'Gujarat Samachar' },
+    { name: 'Zee 24 Kalak (Z24 Kalak)', feedUrl: 'https://news.google.com/rss/search?q=Zee+24+Kalak&hl=gu&gl=IN&ceid=IN:gu', websiteUrl: 'https://zeenews.india.com/gujarati', categorySlug: 'gujarat', attributionName: 'Zee 24 Kalak' },
+    { name: 'Sandesh - ગુજરાત', feedUrl: 'https://sandesh.com/rss/gujarat.xml', websiteUrl: 'https://sandesh.com', categorySlug: 'gujarat', attributionName: 'Sandesh' },
+    { name: 'Sandesh - ભારત', feedUrl: 'https://sandesh.com/rss/india.xml', websiteUrl: 'https://sandesh.com', categorySlug: 'india', attributionName: 'Sandesh' },
+    { name: 'Sandesh - વ્યાપાર (Business)', feedUrl: 'https://sandesh.com/rss/business.xml', websiteUrl: 'https://sandesh.com', categorySlug: 'business', attributionName: 'Sandesh' },
+    { name: 'Sandesh - રમતગમત (Sports)', feedUrl: 'https://sandesh.com/rss/sports.xml', websiteUrl: 'https://sandesh.com', categorySlug: 'sports', attributionName: 'Sandesh' },
+    { name: 'Sandesh - મનોરંજન (Entertainment)', feedUrl: 'https://sandesh.com/rss/entertainment.xml', websiteUrl: 'https://sandesh.com', categorySlug: 'entertainment', attributionName: 'Sandesh' },
+    { name: 'News18 Gujarati - ગુજરાત', feedUrl: 'https://gujarati.news18.com/commonfeeds/v1/guj/rss/gujarat.xml', websiteUrl: 'https://gujarati.news18.com', categorySlug: 'gujarat', attributionName: 'News18 Gujarati' },
+    { name: 'News18 Gujarati - ભારત', feedUrl: 'https://gujarati.news18.com/commonfeeds/v1/guj/rss/india.xml', websiteUrl: 'https://gujarati.news18.com', categorySlug: 'india', attributionName: 'News18 Gujarati' },
+    { name: 'GSTV - ગુજરાત', feedUrl: 'https://www.gstv.in/feed/', websiteUrl: 'https://www.gstv.in', categorySlug: 'gujarat', attributionName: 'GSTV' },
   ];
 
   for (const src of rssSources) {

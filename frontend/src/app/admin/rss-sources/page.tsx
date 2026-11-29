@@ -22,6 +22,8 @@ export default function RssSourcesAdminPage() {
   const [loading, setLoading] = useState(true);
   const [fetchingSourceId, setFetchingSourceId] = useState<string | null>(null);
   const [fetchMessage, setFetchMessage] = useState<{ id: string; msg: string; success: boolean } | null>(null);
+  const [autoFetchingAll, setAutoFetchingAll] = useState(false);
+  const [autoFetchStatus, setAutoFetchStatus] = useState<string | null>(null);
 
   // Modal State for Add / Edit
   const [modalOpen, setModalOpen] = useState(false);
@@ -154,6 +156,40 @@ export default function RssSourcesAdminPage() {
     }
   };
 
+  const handleAutoFetchAll = async () => {
+    const activeSources = sources.filter((s) => s.status === 'ACTIVE');
+    if (activeSources.length === 0) {
+      alert('કોઈ સક્રિય (ACTIVE) RSS સ્ત્રોત ઉપલબ્ધ નથી.');
+      return;
+    }
+    setAutoFetchingAll(true);
+    setFetchMessage(null);
+    let totalSaved = 0;
+    let successCount = 0;
+
+    for (let i = 0; i < activeSources.length; i++) {
+      const src = activeSources[i];
+      setFetchingSourceId(src.id);
+      setAutoFetchStatus(`ફેચ થઈ રહ્યું છે (${i + 1}/${activeSources.length}): ${src.name}...`);
+      try {
+        const res = await api.post(`/admin/rss-sources/${src.id}/fetch`);
+        if (res.data?.success) {
+          successCount++;
+          totalSaved += res.data?.data?.saved || 0;
+        }
+      } catch {
+        // Continue to next source even if one fails
+      }
+    }
+
+    setFetchingSourceId(null);
+    setAutoFetchingAll(false);
+    setAutoFetchStatus(
+      `પૂર્ણ! ${successCount}/${activeSources.length} RSS સ્ત્રોતોમાંથી કુલ ${totalSaved} નવા સમાચાર સંગ્રહિત થયા.`
+    );
+    loadSources();
+  };
+
   const handleDelete = async (id: string) => {
     if (!confirm('શું તમે ખરેખર આ RSS સ્ત્રોત કાઢી નાખવા માંગો છો?')) return;
     try {
@@ -178,14 +214,39 @@ export default function RssSourcesAdminPage() {
           </p>
         </div>
 
-        <button
-          onClick={openAddModal}
-          className="inline-flex items-center gap-1.5 px-4 py-2 bg-primary text-white rounded-lg text-xs font-bold hover:bg-primary-dark transition-all shadow-sm w-fit"
-        >
-          <Plus className="w-4 h-4 text-secondary" />
-          <span>નવો RSS સ્ત્રોત ઉમેરો</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={handleAutoFetchAll}
+            disabled={autoFetchingAll || loading}
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#ED1C2E] text-white rounded-lg text-xs font-bold hover:bg-red-700 transition-all shadow-sm disabled:opacity-60"
+          >
+            <RefreshCw className={`w-4 h-4 ${autoFetchingAll ? 'animate-spin' : ''}`} />
+            <span>{autoFetchingAll ? 'બધા ફેચ થઈ રહ્યા છે...' : 'બધા RSS ફેચ કરો (Auto Fetch All)'}</span>
+          </button>
+
+          <button
+            onClick={openAddModal}
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-primary text-white rounded-lg text-xs font-bold hover:bg-primary-dark transition-all shadow-sm w-fit"
+          >
+            <Plus className="w-4 h-4 text-secondary" />
+            <span>નવો RSS સ્ત્રોત ઉમેરો</span>
+          </button>
+        </div>
       </div>
+
+      {autoFetchStatus && (
+        <div className="p-3 rounded-lg bg-blue-50 border border-blue-200 text-xs font-bold text-primary flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Zap className="w-4 h-4 text-[#ED1C2E] shrink-0" />
+            <span>{autoFetchStatus}</span>
+          </div>
+          {!autoFetchingAll && (
+            <button onClick={() => setAutoFetchStatus(null)} className="text-gray-400 hover:text-gray-700">
+              ✕
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Sources Table */}
       <div className="overflow-x-auto">
