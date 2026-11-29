@@ -1,5 +1,6 @@
 import Parser from 'rss-parser';
 import sanitizeHtml from 'sanitize-html';
+import axios from 'axios';
 import { prisma } from '../config/prisma.js';
 import { NewsStatus, SourceStatus, LogLevel } from '@prisma/client';
 import { generateSlug } from '../utils/slugify.js';
@@ -95,14 +96,145 @@ function extractImageUrl(item: any): string | null {
 }
 
 /**
- * Clean & sanitize HTML content from RSS description
+ * Decode double-encoded HTML entities (e.g. &lt;p&gt; -> <p>) common in RSS feeds
+ */
+function decodeHtmlEntities(str?: string): string {
+  if (!str) return '';
+  return str
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&#x27;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+/**
+ * Clean & sanitize HTML content from RSS description while preserving rich media (images, videos, iframes)
  */
 function cleanContent(rawHtml?: string): string {
   if (!rawHtml) return '';
-  return sanitizeHtml(rawHtml, {
-    allowedTags: ['p', 'b', 'i', 'strong', 'em', 'span', 'ul', 'ol', 'li', 'br', 'blockquote'],
-    allowedAttributes: {},
+  const decoded = decodeHtmlEntities(rawHtml);
+  return sanitizeHtml(decoded, {
+    allowedTags: [
+      'p', 'b', 'i', 'u', 's', 'strong', 'em', 'span', 'div',
+      'h1', 'h2', 'h3', 'h4', 'ul', 'ol', 'li', 'br', 'blockquote',
+      'figure', 'figcaption', 'img', 'iframe', 'video', 'source', 'a',
+    ],
+    allowedAttributes: {
+      img: ['src', 'alt', 'title', 'width', 'height', 'class', 'style'],
+      iframe: ['src', 'width', 'height', 'title', 'frameborder', 'allow', 'allowfullscreen', 'class', 'style'],
+      video: ['src', 'controls', 'poster', 'width', 'height', 'preload', 'class', 'style'],
+      source: ['src', 'type'],
+      a: ['href', 'target', 'rel', 'title'],
+      '*': ['style', 'class'],
+    },
+    allowedIframeHostnames: [
+      'www.youtube.com',
+      'youtube.com',
+      'www.youtube-nocookie.com',
+      'player.vimeo.com',
+      'www.instagram.com',
+      'platform.twitter.com',
+      'www.facebook.com',
+    ],
+    transformTags: {
+      img: (tagName, attribs) => {
+        const src = attribs.src || attribs['data-src'] || attribs['data-lazy-src'] || '';
+        return {
+          tagName: 'img',
+          attribs: {
+            ...attribs,
+            src,
+            class: 'rounded-xl my-4 max-w-full h-auto mx-auto block',
+          },
+        };
+      },
+      iframe: (tagName, attribs) => ({
+        tagName: 'iframe',
+        attribs: {
+          ...attribs,
+          class: 'w-full aspect-video rounded-xl my-4',
+        },
+      }),
+    },
   });
+}
+
+/**
+ * Scrape full article HTML + images/videos + og:image when RSS feed only provides a 1-line summary
+ */
+async function fetchFullArticleFromUrl(url: string): Promise<{ html: string; ogImage: string | null }> {
+  try {
+    const res = await axios.get<string>(url, {
+      timeout: 10000,
+      maxRedirects: 5,
+      responseType: 'text',
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'gu-IN,gu;q=0.9,en-US;q=0.8,en;q=0.7',
+      },
+    });
+
+    const rawPage = typeof res.data === 'string' ? res.data : '';
+    if (!rawPage) return { html: '', ogImage: null };
+
+    // Extract og:image fallback
+    const ogMatch =
+      rawPage.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) ||
+      rawPage.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i);
+    const ogImage = ogMatch?.[1] || null;
+
+    // Strip non-content sections
+    const stripped = rawPage
+      .replace(/<script[\s\S]*?<\/script>/gi, '')
+      .replace(/<style[\s\S]*?<\/style>/gi, '')
+      .replace(/<noscript[\s\S]*?<\/noscript>/gi, '')
+      .replace(/<header[\s\S]*?<\/header>/gi, '')
+      .replace(/<footer[\s\S]*?<\/footer>/gi, '')
+      .replace(/<nav[\s\S]*?<\/nav>/gi, '')
+      .replace(/<aside[\s\S]*?<\/aside>/gi, '')
+      .replace(/<!--[\s\S]*?-->/g, '');
+
+    // Prefer <article> or <main> container if present
+    const articleMatch = stripped.match(/<article[^>]*>([\s\S]*?)<\/article>/i);
+    const mainMatch = stripped.match(/<main[^>]*>([\s\S]*?)<\/main>/i);
+    const bodyMatch = stripped.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
+    const scope = articleMatch?.[1] || mainMatch?.[1] || bodyMatch?.[1] || stripped;
+
+    // Extract meaningful blocks: paragraphs, headings, figures, images, iframes, videos
+    const blockRegex = /<(p|h2|h3|blockquote|figure|iframe|video)[^>]*>[\s\S]*?<\/\1>|<img[^>]+>/gi;
+    const blocks = scope.match(blockRegex) || [];
+
+    const filteredBlocks = blocks.filter((blk) => {
+      const lower = blk.toLowerCase();
+      // Keep media elements
+      if (lower.startsWith('<img') || lower.startsWith('<iframe') || lower.startsWith('<video') || lower.startsWith('<figure')) {
+        // Skip tiny icons/trackers
+        if (/logo|icon|avatar|pixel|1x1|blank\.gif|ads/i.test(lower)) return false;
+        return true;
+      }
+      // For text blocks, ignore very short UI fragments or cookie/copyright lines
+      const textOnly = blk.replace(/<[^>]+>/g, '').trim();
+      if (textOnly.length < 25) return false;
+      if (/cookie|copyright|all rights reserved|subscribe|follow us|read more|also read/i.test(lower)) return false;
+      return true;
+    });
+
+    if (filteredBlocks.length === 0) return { html: '', ogImage };
+
+    // Normalize lazy-loaded img data-src attributes before sanitizing
+    const normalizedHtml = filteredBlocks
+      .join('\n')
+      .replace(/(<img[^>]*?)\sdata-(?:lazy-)?src=(["'][^"']+["'])/gi, '$1 src=$2');
+
+    const cleaned = cleanContent(normalizedHtml);
+    return { html: cleaned, ogImage };
+  } catch {
+    return { html: '', ogImage: null };
+  }
 }
 
 /**
@@ -188,10 +320,34 @@ export async function fetchRssSource(sourceId: string): Promise<{
       }
 
       const title = item.title.trim();
-      const rawImage = extractImageUrl(item);
+      let rawImage = extractImageUrl(item);
       const description = item.contentSnippet || item.summary || item.description || '';
-      const cleanDesc = cleanContent(description).substring(0, 500);
-      const fullText = cleanContent(item.content || (item as any)['content:encoded'] || item.description || description);
+      const cleanDesc = decodeHtmlEntities(description)
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .substring(0, 500);
+      let fullText = cleanContent(
+        (item as any).contentEncoded ||
+          (item as any)['content:encoded'] ||
+          item.content ||
+          item.description ||
+          description
+      );
+
+      // If RSS feed only provided a short 1-line summary, fetch full article content + images/videos from source URL
+      const rssPlainLen = fullText.replace(/<[^>]+>/g, '').trim().length;
+      if (rssPlainLen < 450 && canonicalUrl.startsWith('http')) {
+        const scraped = await fetchFullArticleFromUrl(canonicalUrl);
+        const scrapedPlainLen = scraped.html.replace(/<[^>]+>/g, '').trim().length;
+        if (scrapedPlainLen > rssPlainLen) {
+          fullText = scraped.html;
+        }
+        if (!rawImage && scraped.ogImage) {
+          rawImage = scraped.ogImage;
+        }
+      }
+
       const publishedDate = item.isoDate || item.pubDate ? new Date(item.isoDate || item.pubDate!) : new Date();
 
       // Step A: Save raw source item for permanent audit trail
