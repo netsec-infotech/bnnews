@@ -315,6 +315,11 @@ async function renderAiNewsVideo(input) {
                 anchorImagePath: anchorImgPath,
                 audioPath,
                 outVideoPath: talkingAnchorPath,
+                anchorGender: input.anchorGender || 'FEMALE',
+                scriptExcerpt: input.scriptExcerpt || input.headlineGu,
+                aspectRatio: input.format === 'REELS_9_16' || input.format === 'SHORTS_9_16' || input.format === 'FACEBOOK_9_16'
+                    ? '9:16'
+                    : '16:9',
             });
             if (!lip.success) {
                 return {

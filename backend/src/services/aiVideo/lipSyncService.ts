@@ -5,6 +5,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { getFfmpegPath, getProviderConfig } from './providerSettingsService.js';
 import { probeAudioDurationSec } from './ttsProviderService.js';
+import { generateGoogleVeoClip, buildVeoAnchorPrompt } from './googleVideoService.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -12,6 +13,9 @@ export interface LipSyncInput {
   anchorImagePath: string;
   audioPath: string;
   outVideoPath: string;
+  anchorGender?: 'FEMALE' | 'MALE';
+  scriptExcerpt?: string;
+  aspectRatio?: '16:9' | '9:16';
 }
 
 export interface LipSyncResult {
@@ -20,6 +24,7 @@ export interface LipSyncResult {
   durationSec: number;
   motionScore: number;
   lipMovementStatus: 'PASS' | 'REVIEW' | 'FAIL';
+  errorCode?: string;
   message: string;
 }
 
@@ -30,7 +35,6 @@ export interface LipSyncResult {
 export async function analyzeVideoMotion(videoPath: string): Promise<{ hasMotion: boolean; meanDiff: number }> {
   try {
     const ffmpeg = getFfmpegPath();
-    // Sample first 6 seconds, compute frame-to-frame difference in center-face region via signalstats
     const { stderr } = await execFileAsync(
       ffmpeg,
       [
@@ -57,9 +61,9 @@ export async function analyzeVideoMotion(videoPath: string): Promise<{ hasMotion
 
 /**
  * Strict AI Talking-Head / Lip-Sync Pipeline:
- * 1. Tries configured MuseTalk server (POST /lipsync)
- * 2. Tries configured Wav2Lip / SadTalker / LivePortrait / GPU talking-head endpoint
- * 3. NEVER silently substitutes a static photo with zoom/pan as a talking anchor!
+ * 1. Tries configured MuseTalk / Wav2Lip / SadTalker server
+ * 2. Tries Google Veo 3.1 (with Anchor Reference Image) + merges Gujarati narration audio
+ * 3. NEVER silently substitutes a static photo with zoom/pan!
  */
 export async function generateTalkingAnchorClip(input: LipSyncInput): Promise<LipSyncResult> {
   const cfg = await getProviderConfig();
@@ -92,6 +96,7 @@ export async function generateTalkingAnchorClip(input: LipSyncInput): Promise<Li
             durationSec,
             motionScore: motion.meanDiff,
             lipMovementStatus: 'FAIL',
+            errorCode: 'STATIC_VIDEO_REJECTED',
             message: `${ep.name} એ સ્થિર ઈમેજ જેવો વિડિયો આપ્યો (No facial/mouth motion detected, diff=${motion.meanDiff}).`,
           };
         }
@@ -109,13 +114,94 @@ export async function generateTalkingAnchorClip(input: LipSyncInput): Promise<Li
     }
   }
 
+  // Priority 2: Google Veo 3.1 Talking Anchor Video (when Google API Key is configured)
+  if (cfg.videoProvider === 'GOOGLE_VEO' || cfg.googleVideoApiKey || cfg.googleVertexToken) {
+    const rawVeoPath = `${input.outVideoPath}.veo.mp4`;
+    const veoRes = await generateGoogleVeoClip({
+      prompt: buildVeoAnchorPrompt(input.anchorGender || 'FEMALE', input.scriptExcerpt || ''),
+      referenceImagePath: input.anchorImagePath,
+      aspectRatio: input.aspectRatio || '16:9',
+      durationSeconds: Number(cfg.googleVideoDuration) || 6,
+      outVideoPath: rawVeoPath,
+    });
+
+    if (veoRes.success && veoRes.videoPath && fs.existsSync(veoRes.videoPath)) {
+      try {
+        const ffmpeg = getFfmpegPath();
+        // Loop/trim Veo talking anchor clip to match Gujarati narration audio length & replace audio with Gujarati voice
+        await execFileAsync(
+          ffmpeg,
+          [
+            '-y',
+            '-stream_loop',
+            '-1',
+            '-i',
+            rawVeoPath,
+            '-i',
+            input.audioPath,
+            '-map',
+            '0:v:0',
+            '-map',
+            '1:a:0',
+            '-c:v',
+            'libx264',
+            '-preset',
+            'veryfast',
+            '-c:a',
+            'aac',
+            '-b:a',
+            '128k',
+            '-t',
+            String(durationSec),
+            input.outVideoPath,
+          ],
+          { timeout: 120000 }
+        );
+        if (fs.existsSync(rawVeoPath)) fs.unlinkSync(rawVeoPath);
+
+        const motion = await analyzeVideoMotion(input.outVideoPath);
+        return {
+          success: true,
+          providerUsed: `GOOGLE_VEO:${veoRes.model}`,
+          durationSec,
+          motionScore: motion.meanDiff,
+          // Veo generates natural talking motion; mark REVIEW unless dedicated lip-sync verified
+          lipMovementStatus: motion.hasMotion ? 'REVIEW' : 'FAIL',
+          message: `Google Veo (${veoRes.model}) દ્વારા ટૉકિંગ એન્કર વિડિયો જનરેટ થયો (Lip-sync verification: NEEDS MANUAL REVIEW).`,
+        };
+      } catch (err: any) {
+        if (fs.existsSync(rawVeoPath)) fs.unlinkSync(rawVeoPath);
+        return {
+          success: false,
+          providerUsed: `GOOGLE_VEO:${veoRes.model}`,
+          durationSec: 0,
+          motionScore: 0,
+          lipMovementStatus: 'FAIL',
+          errorCode: 'VEO_AUDIO_MERGE_ERROR',
+          message: `Google Veo વિડિયો અને ગુજરાતી ઓડિયો જોડવામાં ભૂલ: ${err.message}`,
+        };
+      }
+    }
+
+    return {
+      success: false,
+      providerUsed: `GOOGLE_VEO:${veoRes.model}`,
+      durationSec: 0,
+      motionScore: 0,
+      lipMovementStatus: 'FAIL',
+      errorCode: veoRes.errorCode,
+      message: `Google Veo (${veoRes.model}) Error [${veoRes.errorCode}]: ${veoRes.errorMessage}`,
+    };
+  }
+
   return {
     success: false,
     providerUsed: 'NONE',
     durationSec: 0,
     motionScore: 0,
     lipMovementStatus: 'FAIL',
+    errorCode: 'NO_VIDEO_OR_LIPSYNC_MODEL',
     message:
-      'વાસ્તવિક AI Talking-Head / Lip-Sync મોડેલ (MuseTalk / Wav2Lip / SadTalker / LivePortrait) રૂપરેખાંકિત અથવા ચાલુ નથી. સ્ટેટિક ફોટોને AI ટૉકિંગ વિડિયો તરીકે માન્ય ગણવામાં આવતો નથી. કૃપા કરીને AI Provider Settings માં Lip-Sync સર્વર URL સેટ કરો અથવા તમારો રેકોર્ડ કરેલ ટૉકિંગ એન્કર વિડિયો (MP4) અપલોડ કરો.',
+      'કોઈ AI Talking-Head / Google Veo / Lip-Sync મોડેલ રૂપરેખાંકિત નથી. કૃપા કરીને AI Provider Settings માં Google API Key (Veo 3.1) અથવા MuseTalk/Wav2Lip સર્વર URL દાખલ કરો.',
   };
 }

@@ -43,6 +43,19 @@ export interface AiVideoProviderConfig {
   musetalkUrl: string;
   gpuRenderUrl: string;
   gpuApiKey: string;
+  // Google Veo / Video AI Config
+  googleApiType: string;
+  googleVideoApiKey: string;
+  googleProjectId: string;
+  googleRegion: string;
+  googleVideoModel: string;
+  googleFallbackModel: string;
+  googleVideoResolution: string;
+  googleVideoDuration: string;
+  googleAudioEnabled: string;
+  googleReferenceImageEnabled: string;
+  googleSampleCount: string;
+  googleVertexToken: string;
 }
 
 const SETTING_KEYS: (keyof AiVideoProviderConfig)[] = [
@@ -61,9 +74,27 @@ const SETTING_KEYS: (keyof AiVideoProviderConfig)[] = [
   'musetalkUrl',
   'gpuRenderUrl',
   'gpuApiKey',
+  'googleApiType',
+  'googleVideoApiKey',
+  'googleProjectId',
+  'googleRegion',
+  'googleVideoModel',
+  'googleFallbackModel',
+  'googleVideoResolution',
+  'googleVideoDuration',
+  'googleAudioEnabled',
+  'googleReferenceImageEnabled',
+  'googleSampleCount',
+  'googleVertexToken',
 ];
 
-const SECRET_KEYS = new Set<keyof AiVideoProviderConfig>(['llmApiKey', 'ttsApiKey', 'gpuApiKey']);
+const SECRET_KEYS = new Set<keyof AiVideoProviderConfig>([
+  'llmApiKey',
+  'ttsApiKey',
+  'gpuApiKey',
+  'googleVideoApiKey',
+  'googleVertexToken',
+]);
 
 const DEFAULTS: AiVideoProviderConfig = {
   llmProvider: process.env.AI_VIDEO_LLM_PROVIDER || 'AUTO',
@@ -77,10 +108,22 @@ const DEFAULTS: AiVideoProviderConfig = {
   localTtsUrl: process.env.LOCAL_TTS_URL || '',
   ttsApiUrl: process.env.TTS_API_URL || '',
   ttsApiKey: process.env.TTS_API_KEY || '',
-  videoProvider: process.env.AI_VIDEO_RENDER_PROVIDER || 'FFMPEG_STUDIO',
+  videoProvider: process.env.AI_VIDEO_RENDER_PROVIDER || 'GOOGLE_VEO',
   musetalkUrl: process.env.MUSETALK_URL || '',
   gpuRenderUrl: process.env.GPU_RENDER_URL || '',
   gpuApiKey: process.env.GPU_RENDER_API_KEY || '',
+  googleApiType: process.env.GOOGLE_VIDEO_API_TYPE || 'GEMINI_API',
+  googleVideoApiKey: process.env.GOOGLE_VIDEO_API_KEY || '',
+  googleProjectId: process.env.GOOGLE_CLOUD_PROJECT_ID || '',
+  googleRegion: process.env.GOOGLE_CLOUD_REGION || 'us-central1',
+  googleVideoModel: process.env.GOOGLE_VIDEO_MODEL || 'veo-3.1-generate-preview',
+  googleFallbackModel: process.env.GOOGLE_VIDEO_FALLBACK_MODEL || 'veo-3.1-fast-generate-preview',
+  googleVideoResolution: process.env.GOOGLE_VIDEO_RESOLUTION || '720p',
+  googleVideoDuration: process.env.GOOGLE_VIDEO_DURATION || '6',
+  googleAudioEnabled: process.env.GOOGLE_VIDEO_AUDIO_ENABLED || 'true',
+  googleReferenceImageEnabled: process.env.GOOGLE_VIDEO_REF_IMAGE || 'true',
+  googleSampleCount: '1',
+  googleVertexToken: '',
 };
 
 function dbKey(field: keyof AiVideoProviderConfig): string {
@@ -98,6 +141,15 @@ export async function getProviderConfig(): Promise<AiVideoProviderConfig> {
       const val = map.get(dbKey(k));
       if (val !== undefined && val !== '') {
         result[k] = SECRET_KEYS.has(k) ? decryptToken(val) : val;
+      }
+    }
+    // Fallback to existing gemini_api_key if googleVideoApiKey is not separately set
+    if (!result.googleVideoApiKey) {
+      const gRow = await prisma.websiteSetting.findUnique({ where: { key: 'gemini_api_key' } });
+      if (gRow?.value?.trim()) {
+        result.googleVideoApiKey = gRow.value.trim();
+      } else if (process.env.GEMINI_API_KEY) {
+        result.googleVideoApiKey = process.env.GEMINI_API_KEY;
       }
     }
   } catch {
@@ -124,15 +176,27 @@ export async function getSafeProviderConfigForClient() {
     musetalkUrl: cfg.musetalkUrl,
     gpuRenderUrl: cfg.gpuRenderUrl,
     hasGpuApiKey: Boolean(cfg.gpuApiKey),
+    googleApiType: cfg.googleApiType,
+    hasGoogleVideoApiKey: Boolean(cfg.googleVideoApiKey),
+    googleProjectId: cfg.googleProjectId,
+    googleRegion: cfg.googleRegion,
+    googleVideoModel: cfg.googleVideoModel,
+    googleFallbackModel: cfg.googleFallbackModel,
+    googleVideoResolution: cfg.googleVideoResolution,
+    googleVideoDuration: cfg.googleVideoDuration,
+    googleAudioEnabled: cfg.googleAudioEnabled === 'true',
+    googleReferenceImageEnabled: cfg.googleReferenceImageEnabled === 'true',
+    googleSampleCount: cfg.googleSampleCount,
+    hasGoogleVertexToken: Boolean(cfg.googleVertexToken),
   };
 }
 
-export async function updateProviderConfig(input: Partial<AiVideoProviderConfig>): Promise<void> {
+export async function updateProviderConfig(input: Partial<Record<keyof AiVideoProviderConfig, any>>): Promise<void> {
   for (const k of SETTING_KEYS) {
     const raw = input[k];
     if (raw === undefined) continue;
     const trimmed = String(raw).trim();
-    if (SECRET_KEYS.has(k) && trimmed === '********') continue;
+    if (SECRET_KEYS.has(k) && (trimmed === '********' || trimmed === '')) continue;
     const storedValue = SECRET_KEYS.has(k) && trimmed ? encryptToken(trimmed) : trimmed;
 
     await prisma.websiteSetting.upsert({
@@ -178,13 +242,13 @@ export async function checkProvidersHealth() {
     prisma.websiteSetting.findUnique({ where: { key: 'gemini_api_key' } }).catch(() => null),
   ]);
 
-  const hasGemini = Boolean(geminiRow?.value?.trim() || process.env.GEMINI_API_KEY);
+  const hasGemini = Boolean(geminiRow?.value?.trim() || process.env.GEMINI_API_KEY || cfg.googleVideoApiKey);
 
   return {
     llm: {
       ollama: { available: ollama.reachable, url: cfg.ollamaUrl, model: cfg.ollamaModel, detail: ollama.detail },
       gemini: { available: hasGemini, detail: hasGemini ? 'API Key Configured' : 'API Key Missing' },
-      factualFormatter: { available: true, detail: 'Built-in deterministic Gujarati broadcast formatter' },
+      factualFormatter: { available: true, detail: 'Built-in Gujarati broadcast formatter' },
     },
     tts: {
       edgeNeuralTts: {
@@ -200,6 +264,12 @@ export async function checkProvidersHealth() {
       externalApi: { available: Boolean(cfg.ttsApiUrl), url: cfg.ttsApiUrl, gujaratiSupported: true },
     },
     video: {
+      googleVeo: {
+        configured: Boolean(cfg.googleVideoApiKey || cfg.googleVertexToken),
+        apiType: cfg.googleApiType,
+        model: cfg.googleVideoModel,
+        fallbackModel: cfg.googleFallbackModel,
+      },
       ffmpeg: { available: ffmpeg.available, version: ffmpeg.version || 'Not installed', path: ffmpeg.path },
       musetalk: { available: musetalk.reachable, url: cfg.musetalkUrl, detail: musetalk.detail },
       gpuRender: { available: gpuRender.reachable, url: cfg.gpuRenderUrl, detail: gpuRender.detail },

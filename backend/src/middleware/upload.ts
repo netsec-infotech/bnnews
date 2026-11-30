@@ -32,11 +32,29 @@ const diskStorage = multer.diskStorage({
 const fileFilter = (_req: Request, file: Express.Multer.File, cb: multer.FileFilterCallback) => {
   const allowedImageTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/jpg', 'image/gif', 'image/svg+xml'];
   const allowedVideoTypes = ['video/mp4', 'video/webm', 'video/quicktime', 'video/ogg', 'video/x-msvideo', 'video/mkv'];
+  const allowedAudioTypes = [
+    'audio/mpeg',
+    'audio/mp3',
+    'audio/wav',
+    'audio/wave',
+    'audio/x-wav',
+    'audio/webm',
+    'audio/ogg',
+    'audio/mp4',
+    'audio/x-m4a',
+    'audio/aac',
+    'audio/flac',
+  ];
 
-  if (allowedImageTypes.includes(file.mimetype) || allowedVideoTypes.includes(file.mimetype)) {
+  if (
+    allowedImageTypes.includes(file.mimetype) ||
+    allowedVideoTypes.includes(file.mimetype) ||
+    allowedAudioTypes.includes(file.mimetype) ||
+    file.mimetype.startsWith('audio/')
+  ) {
     cb(null, true);
   } else {
-    cb(new Error('માત્ર ઇમેજ (JPEG, PNG, WebP) અને વિડિયો (MP4, WebM, MOV) ફાઇલો અપલોડ કરી શકાશે'));
+    cb(new Error('માત્ર ઇમેજ (JPEG, PNG, WebP), વિડિયો (MP4, WebM, MOV) અને ઓડિયો (MP3, WAV, WebM, M4A) ફાઇલો અપલોડ કરી શકાશે'));
   }
 };
 

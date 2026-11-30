@@ -141,6 +141,11 @@ export default function AiVideoNewsStudioPage() {
   const [providerConfig, setProviderConfig] = useState<any>({});
   const [providerHealth, setProviderHealth] = useState<any>(null);
   const [savingProviders, setSavingProviders] = useState(false);
+  const [googleValidation, setGoogleValidation] = useState<any>(null);
+  const [testingGoogle, setTestingGoogle] = useState(false);
+  const [testingGoogleVideo, setTestingGoogleVideo] = useState(false);
+  const [voiceTestAudioUrl, setVoiceTestAudioUrl] = useState<string | null>(null);
+  const [testingStandardVoice, setTestingStandardVoice] = useState(false);
 
   const loadAll = useCallback(async () => {
     try {
@@ -1286,6 +1291,53 @@ export default function AiVideoNewsStudioPage() {
             <button type="submit" className="w-full py-2.5 bg-[#171F50] text-white rounded-lg text-xs font-bold">
               વોઇસ પ્રોફાઇલ બનાવો
             </button>
+
+            <div className="border-t pt-3 space-y-2">
+              <p className="text-xs font-bold text-[#171F50]">ગુજરાતી ન્યૂઝ એન્કર વોઇસ ટેસ્ટ</p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={testingStandardVoice}
+                  onClick={async () => {
+                    setTestingStandardVoice(true);
+                    try {
+                      const r = await api.post('/ai-video-news/voices/test-standard', { gender: 'FEMALE' });
+                      if (r.data?.audioUrl) setVoiceTestAudioUrl(r.data.audioUrl);
+                      setSuccessBanner(r.data?.message || 'Anaya અવાજ ટેસ્ટ તૈયાર!');
+                    } catch (err: any) {
+                      setErrorBanner(err.response?.data?.message || 'વોઇસ ટેસ્ટ નિષ્ફળ');
+                    } finally {
+                      setTestingStandardVoice(false);
+                    }
+                  }}
+                  className="px-3 py-1.5 bg-[#ED1C2E] text-white rounded text-xs font-bold disabled:opacity-50"
+                >
+                  Test Anaya (Female)
+                </button>
+                <button
+                  type="button"
+                  disabled={testingStandardVoice}
+                  onClick={async () => {
+                    setTestingStandardVoice(true);
+                    try {
+                      const r = await api.post('/ai-video-news/voices/test-standard', { gender: 'MALE' });
+                      if (r.data?.audioUrl) setVoiceTestAudioUrl(r.data.audioUrl);
+                      setSuccessBanner(r.data?.message || 'Dhruv અવાજ ટેસ્ટ તૈયાર!');
+                    } catch (err: any) {
+                      setErrorBanner(err.response?.data?.message || 'વોઇસ ટેસ્ટ નિષ્ફળ');
+                    } finally {
+                      setTestingStandardVoice(false);
+                    }
+                  }}
+                  className="px-3 py-1.5 bg-[#202A72] text-white rounded text-xs font-bold disabled:opacity-50"
+                >
+                  Test Dhruv (Male)
+                </button>
+              </div>
+              {voiceTestAudioUrl && (
+                <audio controls src={getMediaUrl(voiceTestAudioUrl)} className="w-full h-8" />
+              )}
+            </div>
           </form>
 
           <div className="lg:col-span-7 bg-white border border-gray-200 rounded-xl p-5 space-y-3">
@@ -1431,7 +1483,94 @@ export default function AiVideoNewsStudioPage() {
       {activeTab === 'settings' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <div className="lg:col-span-7 bg-white border border-gray-200 rounded-xl p-5 space-y-4">
-            <h2 className="text-sm font-bold text-[#171F50]">AI Video Provider Configuration (Free-First)</h2>
+            <h2 className="text-sm font-bold text-[#171F50]">Google AI Video Provider (Veo 3.1 / Vertex AI)</h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs p-3 bg-blue-50/50 border border-blue-200 rounded-lg">
+              <div>
+                <label className="font-bold text-gray-700">API Type</label>
+                <select
+                  value={providerConfig.googleApiType || 'GEMINI_API'}
+                  onChange={(e) => setProviderConfig({ ...providerConfig, googleApiType: e.target.value })}
+                  className="w-full mt-1 px-3 py-2 border rounded-lg bg-white"
+                >
+                  <option value="GEMINI_API">Gemini API (API Key)</option>
+                  <option value="VERTEX_AI">Google Cloud Vertex AI</option>
+                </select>
+              </div>
+              <div>
+                <label className="font-bold text-gray-700">
+                  Google API Key {providerConfig.hasGoogleVideoApiKey ? '(Saved Securely)' : ''}
+                </label>
+                <input
+                  type="password"
+                  placeholder={providerConfig.hasGoogleVideoApiKey ? '********' : 'Enter Google API Key (Encrypted)'}
+                  onChange={(e) => setProviderConfig({ ...providerConfig, googleVideoApiKey: e.target.value })}
+                  className="w-full mt-1 px-3 py-2 border rounded-lg bg-white"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-gray-700">Video Model</label>
+                <select
+                  value={providerConfig.googleVideoModel || 'veo-3.1-generate-preview'}
+                  onChange={(e) => setProviderConfig({ ...providerConfig, googleVideoModel: e.target.value })}
+                  className="w-full mt-1 px-3 py-2 border rounded-lg bg-white"
+                >
+                  <option value="veo-3.1-generate-preview">Veo 3.1 Generate (veo-3.1-generate-preview)</option>
+                  <option value="veo-3.1-fast-generate-preview">Veo 3.1 Fast (veo-3.1-fast-generate-preview)</option>
+                  <option value="veo-3.0-generate-001">Veo 3.0 (veo-3.0-generate-001)</option>
+                  <option value="veo-3.0-fast-generate-001">Veo 3.0 Fast (veo-3.0-fast-generate-001)</option>
+                  <option value="veo-2.0-generate-001">Veo 2.0 (veo-2.0-generate-001)</option>
+                </select>
+              </div>
+              <div>
+                <label className="font-bold text-gray-700">Fallback Video Model</label>
+                <input
+                  value={providerConfig.googleFallbackModel || 'veo-3.1-fast-generate-preview'}
+                  onChange={(e) => setProviderConfig({ ...providerConfig, googleFallbackModel: e.target.value })}
+                  className="w-full mt-1 px-3 py-2 border rounded-lg bg-white"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-gray-700">Resolution & Duration</label>
+                <div className="flex gap-2 mt-1">
+                  <select
+                    value={providerConfig.googleVideoResolution || '720p'}
+                    onChange={(e) => setProviderConfig({ ...providerConfig, googleVideoResolution: e.target.value })}
+                    className="flex-1 px-2 py-2 border rounded-lg bg-white"
+                  >
+                    <option value="720p">720p</option>
+                    <option value="1080p">1080p</option>
+                  </select>
+                  <select
+                    value={providerConfig.googleVideoDuration || '6'}
+                    onChange={(e) => setProviderConfig({ ...providerConfig, googleVideoDuration: e.target.value })}
+                    className="flex-1 px-2 py-2 border rounded-lg bg-white"
+                  >
+                    <option value="4">4s</option>
+                    <option value="6">6s</option>
+                    <option value="8">8s</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="font-bold text-gray-700">Vertex Project ID & Region (Optional)</label>
+                <div className="flex gap-2 mt-1">
+                  <input
+                    placeholder="Project ID"
+                    value={providerConfig.googleProjectId || ''}
+                    onChange={(e) => setProviderConfig({ ...providerConfig, googleProjectId: e.target.value })}
+                    className="flex-1 px-2 py-2 border rounded-lg bg-white"
+                  />
+                  <input
+                    placeholder="us-central1"
+                    value={providerConfig.googleRegion || 'us-central1'}
+                    onChange={(e) => setProviderConfig({ ...providerConfig, googleRegion: e.target.value })}
+                    className="w-28 px-2 py-2 border rounded-lg bg-white"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <h2 className="text-sm font-bold text-[#171F50] pt-2">LLM, Voice & Lip-Sync Configuration</h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <div>
                 <label className="font-bold text-gray-700">LLM Writer Provider</label>
@@ -1511,24 +1650,84 @@ export default function AiVideoNewsStudioPage() {
               </div>
             </div>
 
-            <button
-              onClick={async () => {
-                setSavingProviders(true);
-                try {
-                  await api.put('/ai-video-news/providers/settings', providerConfig);
-                  setSuccessBanner('AI Provider સેટિંગ્સ સુરક્ષિત રીતે સેવ થઈ ગયા!');
-                  loadProviders();
-                } catch (err: any) {
-                  setErrorBanner(err.response?.data?.message || 'સેટિંગ્સ સેવ કરવામાં ભૂલ');
-                } finally {
-                  setSavingProviders(false);
-                }
-              }}
-              disabled={savingProviders}
-              className="px-5 py-2.5 bg-[#171F50] text-white rounded-lg text-xs font-bold"
-            >
-              {savingProviders ? 'સેવ થઈ રહ્યું છે...' : 'સેટિંગ્સ સેવ કરો'}
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                onClick={async () => {
+                  setSavingProviders(true);
+                  try {
+                    await api.put('/ai-video-news/providers/settings', providerConfig);
+                    setSuccessBanner('AI Provider સેટિંગ્સ સુરક્ષિત રીતે સેવ થઈ ગયા!');
+                    loadProviders();
+                    const v = await api.get('/ai-video-news/providers/google/validate');
+                    setGoogleValidation(v.data?.data);
+                  } catch (err: any) {
+                    setErrorBanner(err.response?.data?.message || 'સેટિંગ્સ સેવ કરવામાં ભૂલ');
+                  } finally {
+                    setSavingProviders(false);
+                  }
+                }}
+                disabled={savingProviders}
+                className="px-4 py-2.5 bg-[#171F50] text-white rounded-lg text-xs font-bold"
+              >
+                {savingProviders ? 'સેવ થઈ રહ્યું છે...' : 'સેટિંગ્સ સેવ કરો & Auto-Detect'}
+              </button>
+
+              <button
+                type="button"
+                disabled={testingGoogle}
+                onClick={async () => {
+                  setTestingGoogle(true);
+                  try {
+                    const v = await api.get('/ai-video-news/providers/google/validate');
+                    setGoogleValidation(v.data?.data);
+                  } catch (err: any) {
+                    setErrorBanner(err.response?.data?.message || 'Google API ચકાસણી નિષ્ફળ');
+                  } finally {
+                    setTestingGoogle(false);
+                  }
+                }}
+                className="px-4 py-2.5 bg-[#202A72] text-white rounded-lg text-xs font-bold disabled:opacity-50"
+              >
+                {testingGoogle ? 'ચકાસણી...' : 'Test Google Connection'}
+              </button>
+
+              <button
+                type="button"
+                disabled={testingGoogleVideo}
+                onClick={async () => {
+                  setTestingGoogleVideo(true);
+                  setErrorBanner(null);
+                  try {
+                    const r = await api.post('/ai-video-news/providers/google/test-generate', {});
+                    setSuccessBanner(r.data?.message || 'Test Video Generated!');
+                  } catch (err: any) {
+                    const d = err.response?.data;
+                    setErrorBanner(
+                      d?.errorCode ? `[${d.errorCode}] (${d.model}): ${d.errorMessage}` : d?.message || 'Test Video Generation Failed'
+                    );
+                  } finally {
+                    setTestingGoogleVideo(false);
+                  }
+                }}
+                className="px-4 py-2.5 bg-[#ED1C2E] text-white rounded-lg text-xs font-bold disabled:opacity-50"
+              >
+                {testingGoogleVideo ? 'Generating Veo Clip...' : 'Test Video Generation'}
+              </button>
+            </div>
+
+            {googleValidation && (
+              <div className={`p-3 rounded-lg border text-xs space-y-1 ${googleValidation.connected ? 'bg-emerald-50 border-emerald-200' : 'bg-red-50 border-red-200'}`}>
+                <p className="font-bold">
+                  Google AI Connection: {googleValidation.connected ? '🟢 CONNECTED' : '🔴 NOT CONNECTED'}
+                </p>
+                <p>Selected Model: <strong>{googleValidation.selectedModel}</strong> ({googleValidation.modelAvailable ? 'AVAILABLE' : 'UNAVAILABLE'})</p>
+                <p>Native Audio: {googleValidation.nativeAudioSupported ? 'SUPPORTED' : 'NOT SUPPORTED'} | Reference Images: {googleValidation.referenceImageSupported ? 'SUPPORTED' : 'NO'}</p>
+                <p>Available Veo Models: {googleValidation.availableVideoModels?.length ? googleValidation.availableVideoModels.join(', ') : 'None found on this key'}</p>
+                {googleValidation.errorMessage && (
+                  <p className="text-red-700 font-semibold">[{googleValidation.errorCode}] {googleValidation.errorMessage}</p>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Provider Health Panel */}

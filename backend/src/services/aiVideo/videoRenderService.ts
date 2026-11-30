@@ -17,6 +17,8 @@ export interface RenderVideoInput {
   headlineGu: string;
   breakingHeadlineGu?: string | null;
   locationGu?: string | null;
+  anchorGender?: 'FEMALE' | 'MALE';
+  scriptExcerpt?: string;
   anchorImageUrl: string;
   uploadedAnchorVideoUrl?: string | null;
   audioUrl?: string | null;
@@ -403,6 +405,12 @@ export async function renderAiNewsVideo(input: RenderVideoInput): Promise<Render
         anchorImagePath: anchorImgPath,
         audioPath,
         outVideoPath: talkingAnchorPath,
+        anchorGender: input.anchorGender || 'FEMALE',
+        scriptExcerpt: input.scriptExcerpt || input.headlineGu,
+        aspectRatio:
+          input.format === 'REELS_9_16' || input.format === 'SHORTS_9_16' || input.format === 'FACEBOOK_9_16'
+            ? '9:16'
+            : '16:9',
       });
       if (!lip.success) {
         return {

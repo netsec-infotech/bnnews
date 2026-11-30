@@ -29,6 +29,9 @@ exports.getProvidersConfig = getProvidersConfig;
 exports.saveProvidersConfig = saveProvidersConfig;
 exports.getProvidersHealthStatus = getProvidersHealthStatus;
 exports.downloadSubtitleSrt = downloadSubtitleSrt;
+exports.validateGoogleProvider = validateGoogleProvider;
+exports.testGoogleVideoGeneration = testGoogleVideoGeneration;
+exports.testStandardGujaratiVoice = testStandardGujaratiVoice;
 const fs_1 = __importDefault(require("fs"));
 const path_1 = __importDefault(require("path"));
 const prisma_js_1 = require("../config/prisma.js");
@@ -42,6 +45,8 @@ const voiceCloneService_js_1 = require("../services/aiVideo/voiceCloneService.js
 const subtitleService_js_1 = require("../services/aiVideo/subtitleService.js");
 const aiVideoJobService_js_1 = require("../services/aiVideo/aiVideoJobService.js");
 const providerSettingsService_js_1 = require("../services/aiVideo/providerSettingsService.js");
+const googleVideoService_js_1 = require("../services/aiVideo/googleVideoService.js");
+const aiNewsWriterService_js_2 = require("../services/aiVideo/aiNewsWriterService.js");
 async function getStudioDashboard(req, res, next) {
     try {
         await (0, anchorSeedService_js_1.ensurePermanentAnchorsAndVoices)();
@@ -580,7 +585,14 @@ async function uploadManualMediaForProject(req, res, next) {
             res.status(400).json({ success: false, message: 'ફાઇલ પસંદ કરો' });
             return;
         }
-        const relUrl = `/uploads/${req.file.filename}`;
+        const subDir = kind === 'video' ? 'ai-videos' : 'ai-audio';
+        const destDir = path_1.default.join(process.cwd(), 'uploads', subDir);
+        if (!fs_1.default.existsSync(destDir))
+            fs_1.default.mkdirSync(destDir, { recursive: true });
+        const ext = path_1.default.extname(req.file.originalname || '') || (kind === 'video' ? '.mp4' : '.mp3');
+        const destName = `manual_${id}_${Date.now()}${ext}`;
+        fs_1.default.renameSync(req.file.path, path_1.default.join(destDir, destName));
+        const relUrl = `/uploads/${subDir}/${destName}`;
         const data = kind === 'video'
             ? { videoUrl: relUrl, status: client_1.AiVideoJobStatus.READY_FOR_REVIEW, progress: 100 }
             : { audioUrl: relUrl, status: client_1.AiVideoJobStatus.AUDIO_GENERATED, progress: 50 };
@@ -589,7 +601,7 @@ async function uploadManualMediaForProject(req, res, next) {
             data,
             include: { anchor: true, voiceProfile: true },
         });
-        res.json({ success: true, message: 'ફાઇલ અપલોડ થઈ ગઈ!', data: updated });
+        res.json({ success: true, message: 'ફાઇલ સફળતાપૂર્વક અપલોડ થઈ ગઈ!', data: updated });
     }
     catch (err) {
         next(err);
@@ -637,7 +649,16 @@ async function getVoices(req, res, next) {
 }
 async function handleCloneVoice(req, res, next) {
     try {
-        const sampleUrl = req.file ? `/uploads/${req.file.filename}` : req.body.sampleUrl;
+        let sampleUrl = req.body.sampleUrl;
+        if (req.file) {
+            const voicesDir = path_1.default.join(process.cwd(), 'uploads', 'voices');
+            if (!fs_1.default.existsSync(voicesDir))
+                fs_1.default.mkdirSync(voicesDir, { recursive: true });
+            const ext = path_1.default.extname(req.file.originalname || '') || '.webm';
+            const destName = `voice_sample_${Date.now()}${ext}`;
+            fs_1.default.renameSync(req.file.path, path_1.default.join(voicesDir, destName));
+            sampleUrl = `/uploads/voices/${destName}`;
+        }
         if (!sampleUrl) {
             res.status(400).json({ success: false, message: 'ઓડિયો સેમ્પલ ફાઇલ (10-30 સેકન્ડ) આવશ્યક છે.' });
             return;
@@ -728,6 +749,69 @@ async function downloadSubtitleSrt(req, res, next) {
             return;
         }
         res.download(absPath, `bn_news_${project.id}.srt`);
+    }
+    catch (err) {
+        next(err);
+    }
+}
+async function validateGoogleProvider(req, res, next) {
+    try {
+        const result = await (0, googleVideoService_js_1.validateGoogleVideoConnection)();
+        res.json({ success: result.connected, data: result });
+    }
+    catch (err) {
+        next(err);
+    }
+}
+async function testGoogleVideoGeneration(req, res, next) {
+    try {
+        const testDir = path_1.default.join(process.cwd(), 'uploads', 'ai-tmp');
+        if (!fs_1.default.existsSync(testDir))
+            fs_1.default.mkdirSync(testDir, { recursive: true });
+        const outPath = path_1.default.join(testDir, `veo_test_${Date.now()}.mp4`);
+        const result = await (0, googleVideoService_js_1.generateGoogleVeoClip)({
+            prompt: (0, googleVideoService_js_1.buildVeoNewsFootagePrompt)(req.body.headline || 'ગુજરાતમાં આધુનિક વિકાસ પ્રોજેક્ટનું લોકાર્પણ', 'ગુજરાત', req.body.content || 'Modern city infrastructure and clean newsroom visuals.'),
+            aspectRatio: '16:9',
+            durationSeconds: 4,
+            outVideoPath: outPath,
+        });
+        if (!result.success) {
+            res.status(400).json(result);
+            return;
+        }
+        const pubName = `veo_test_${Date.now()}.mp4`;
+        const pubDir = path_1.default.join(process.cwd(), 'uploads', 'ai-videos');
+        if (!fs_1.default.existsSync(pubDir))
+            fs_1.default.mkdirSync(pubDir, { recursive: true });
+        fs_1.default.renameSync(outPath, path_1.default.join(pubDir, pubName));
+        res.json({
+            success: true,
+            provider: 'google',
+            model: result.model,
+            operationId: result.operationId,
+            videoUrl: `/uploads/ai-videos/${pubName}`,
+            message: `Google Veo (${result.model}) ટેસ્ટ વિડિયો સફળતાપૂર્વક જનરેટ થયો!`,
+        });
+    }
+    catch (err) {
+        next(err);
+    }
+}
+async function testStandardGujaratiVoice(req, res, next) {
+    try {
+        const gender = req.body.gender === 'MALE' ? 'MALE' : 'FEMALE';
+        const rawText = req.body.text ||
+            'નમસ્કાર, તમે જોઈ રહ્યા છો BN News ગુજરાતી. આજે ગુજરાત અને દેશભરના મહત્વના સમાચાર સાથે અમે તમારી સમક્ષ હાજર છીએ. ચાલો જાણીએ આજના મુખ્ય સમાચાર.';
+        const normalized = (0, aiNewsWriterService_js_2.optimizeForGujaratiSpeech)(rawText);
+        const result = await (0, ttsProviderService_js_1.generateGujaratiVoice)({
+            text: normalized,
+            gender,
+            provider: req.body.provider || 'EDGE_NEURAL_TTS',
+            speed: Number(req.body.speed) || 1.0,
+            pitch: Number(req.body.pitch) || 1.0,
+            projectId: `voice_test_${gender.toLowerCase()}`,
+        });
+        res.status(result.success ? 200 : 400).json(result);
     }
     catch (err) {
         next(err);

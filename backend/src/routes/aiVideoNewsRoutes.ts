@@ -28,6 +28,9 @@ import {
   getProvidersConfig,
   saveProvidersConfig,
   getProvidersHealthStatus,
+  validateGoogleProvider,
+  testGoogleVideoGeneration,
+  testStandardGujaratiVoice,
   downloadSubtitleSrt,
 } from '../controllers/aiVideoNewsController.js';
 
@@ -72,6 +75,7 @@ router.put('/anchors/:id', studioAdmins, updateAnchor);
 // Voice Studio & Cloning
 router.get('/voices', getVoices);
 router.post('/voices/clone', studioEditors, uploadMiddleware.single('sample'), handleCloneVoice);
+router.post('/voices/test-standard', studioEditors, testStandardGujaratiVoice);
 router.post('/voices/:id/test', studioEditors, handleTestVoice);
 router.delete('/voices/:id', studioAdmins, handleDeleteVoice);
 
@@ -79,5 +83,7 @@ router.delete('/voices/:id', studioAdmins, handleDeleteVoice);
 router.get('/providers', studioAdmins, getProvidersConfig);
 router.put('/providers/settings', studioAdmins, saveProvidersConfig);
 router.get('/providers/health', getProvidersHealthStatus);
+router.get('/providers/google/validate', studioAdmins, validateGoogleProvider);
+router.post('/providers/google/test-generate', studioAdmins, testGoogleVideoGeneration);
 
 export default router;

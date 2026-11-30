@@ -38,10 +38,13 @@ router.put('/anchors/:id', studioAdmins, aiVideoNewsController_js_1.updateAnchor
 // Voice Studio & Cloning
 router.get('/voices', aiVideoNewsController_js_1.getVoices);
 router.post('/voices/clone', studioEditors, upload_js_1.uploadMiddleware.single('sample'), aiVideoNewsController_js_1.handleCloneVoice);
+router.post('/voices/test-standard', studioEditors, aiVideoNewsController_js_1.testStandardGujaratiVoice);
 router.post('/voices/:id/test', studioEditors, aiVideoNewsController_js_1.handleTestVoice);
 router.delete('/voices/:id', studioAdmins, aiVideoNewsController_js_1.handleDeleteVoice);
 // AI Provider Settings & Health
 router.get('/providers', studioAdmins, aiVideoNewsController_js_1.getProvidersConfig);
 router.put('/providers/settings', studioAdmins, aiVideoNewsController_js_1.saveProvidersConfig);
 router.get('/providers/health', aiVideoNewsController_js_1.getProvidersHealthStatus);
+router.get('/providers/google/validate', studioAdmins, aiVideoNewsController_js_1.validateGoogleProvider);
+router.post('/providers/google/test-generate', studioAdmins, aiVideoNewsController_js_1.testGoogleVideoGeneration);
 exports.default = router;

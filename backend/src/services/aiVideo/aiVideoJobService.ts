@@ -157,6 +157,8 @@ async function processVideoJob(jobId: string, projectId: string, step: string) {
       headlineGu: project.headlineGu,
       breakingHeadlineGu: project.breakingHeadlineGu,
       locationGu,
+      anchorGender: project.anchorMode === 'DHRUV' ? 'MALE' : 'FEMALE',
+      scriptExcerpt: project.scriptGu || project.headlineGu,
       anchorImageUrl: anchorImg,
       audioUrl,
       subtitleSrtUrl: srtUrl,
