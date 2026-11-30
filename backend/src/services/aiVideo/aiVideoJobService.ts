@@ -4,6 +4,7 @@ import { ensurePermanentAnchorsAndVoices } from './anchorSeedService.js';
 import { generateGujaratiVoice } from './ttsProviderService.js';
 import { generateGujaratiSubtitles, saveSrtFile } from './subtitleService.js';
 import { renderAiNewsVideo } from './videoRenderService.js';
+import { extractLocationGu } from './aiNewsWriterService.js';
 
 const cancelledJobIds = new Set<string>();
 
@@ -150,15 +151,16 @@ async function processVideoJob(jobId: string, projectId: string, step: string) {
       (project.anchorMode === 'DHRUV' ? '/uploads/anchors/dhruv.jpg' : '/uploads/anchors/anaya.jpg');
 
     const subStyle = (project.subtitleStyle as any) || {};
+    const locationGu = extractLocationGu(`${project.headlineGu} ${project.scriptGu || ''}`);
     const render = await renderAiNewsVideo({
       projectId,
       headlineGu: project.headlineGu,
       breakingHeadlineGu: project.breakingHeadlineGu,
+      locationGu,
       anchorImageUrl: anchorImg,
       audioUrl,
       subtitleSrtUrl: srtUrl,
       articleImageUrl,
-      storyboard: (project.storyboardJson as any[]) || [],
       format: project.format,
       durationSec,
       burnInSubtitles: subStyle.burnIn !== false,
@@ -167,6 +169,12 @@ async function processVideoJob(jobId: string, projectId: string, step: string) {
 
     if (!render.success) {
       await appendLog(projectId, 'STEP 11 — QUALITY CHECK', 'ERR', render.message);
+      if (render.qcReport) {
+        await prisma.aiVideoProject.update({
+          where: { id: projectId },
+          data: { qcReportJson: render.qcReport as any },
+        });
+      }
       throw new Error(render.message);
     }
 

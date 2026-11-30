@@ -8,10 +8,10 @@ const fs_1 = __importDefault(require("fs"));
 const child_process_1 = require("child_process");
 const util_1 = require("util");
 const providerSettingsService_js_1 = require("./providerSettingsService.js");
+const lipSyncService_js_1 = require("./lipSyncService.js");
 const execFileAsync = (0, util_1.promisify)(child_process_1.execFile);
 /**
- * Mandatory Quality Control before marking any AI news MP4 completed.
- * Verifies video stream, audio stream, non-silent audio, resolution, and file integrity.
+ * Real Quality Control — never falsely marks PASS for silent audio or static images.
  */
 async function validateFinalBroadcastMp4(videoPath, opts) {
     const errors = [];
@@ -19,6 +19,7 @@ async function validateFinalBroadcastMp4(videoPath, opts) {
     let durationSec = 0;
     let width = 0;
     let height = 0;
+    let frameCount = 0;
     let videoCodec = '';
     let audioCodec = '';
     let meanVolumeDb = null;
@@ -28,13 +29,13 @@ async function validateFinalBroadcastMp4(videoPath, opts) {
     else {
         fileSizeBytes = fs_1.default.statSync(videoPath).size;
         if (fileSizeBytes < 10000) {
-            errors.push('MP4 ફાઇલ સાઇઝ અમાન્ય છે (ખાલી અથવા અધૂરી ફાઇલ).');
+            errors.push('MP4 ફાઇલ સાઇઝ અમાન્ય છે.');
         }
     }
     if (errors.length === 0) {
         try {
             const ffprobe = (0, providerSettingsService_js_1.getFfprobePath)();
-            const { stdout } = await execFileAsync(ffprobe, ['-v', 'error', '-show_format', '-show_streams', '-of', 'json', videoPath], { timeout: 15000 });
+            const { stdout } = await execFileAsync(ffprobe, ['-v', 'error', '-count_frames', '-show_format', '-show_streams', '-of', 'json', videoPath], { timeout: 25000 });
             const parsed = JSON.parse(stdout || '{}');
             const streams = parsed.streams || [];
             const vStream = streams.find((s) => s.codec_type === 'video');
@@ -46,6 +47,7 @@ async function validateFinalBroadcastMp4(videoPath, opts) {
                 videoCodec = vStream.codec_name || '';
                 width = Number(vStream.width || 0);
                 height = Number(vStream.height || 0);
+                frameCount = Number(vStream.nb_read_frames || vStream.nb_frames || 0);
             }
             if (!aStream) {
                 errors.push('ઓડિયો સ્ટ્રીમ મળી નથી (Silent Video માન્ય નથી).');
@@ -55,14 +57,13 @@ async function validateFinalBroadcastMp4(videoPath, opts) {
             }
             durationSec = Number(parsed.format?.duration || 0);
             if (durationSec <= 1) {
-                errors.push('વિડિયો અવધિ 0 સેકન્ડ છે.');
+                errors.push('વિડિયો અવધિ અમાન્ય છે.');
             }
         }
         catch (err) {
             errors.push(`FFprobe વેલિડેશન નિષ્ફળ: ${err.message}`);
         }
     }
-    // Check audio is not silent via volumedetect
     if (errors.length === 0) {
         try {
             const ffmpeg = (0, providerSettingsService_js_1.getFfmpegPath)();
@@ -70,36 +71,56 @@ async function validateFinalBroadcastMp4(videoPath, opts) {
             const match = stderr.match(/mean_volume:\s*([-\d.]+)\s*dB/);
             if (match) {
                 meanVolumeDb = parseFloat(match[1]);
-                if (meanVolumeDb < -75) {
-                    errors.push(`ઓડિયો સાયલન્ટ છે (mean_volume: ${meanVolumeDb} dB).`);
+                if (meanVolumeDb < -65) {
+                    errors.push(`ઓડિયો ખૂબ ધીમો અથવા સાયલન્ટ છે (mean_volume: ${meanVolumeDb} dB).`);
                 }
             }
         }
         catch {
-            // Non-fatal if volumedetect stderr parsing skipped
+            // ignore if volumedetect fails
         }
     }
-    const videoOk = Boolean(videoCodec && width > 0 && height > 0 && durationSec > 1);
-    const audioOk = Boolean(audioCodec && (meanVolumeDb === null || meanVolumeDb >= -75));
+    let mouthMovement = opts.lipMovementStatus;
+    let motionScore = opts.motionScore;
+    if (opts.hasRealTalkingAnchor && mouthMovement === 'REVIEW' && fs_1.default.existsSync(videoPath)) {
+        const motion = await (0, lipSyncService_js_1.analyzeVideoMotion)(videoPath);
+        motionScore = motion.meanDiff;
+        mouthMovement = motion.hasMotion ? 'PASS' : 'REVIEW';
+    }
+    const videoOk = Boolean(videoCodec && width > 0 && height > 0 && durationSec > 1 && frameCount > 10);
+    const audioOk = Boolean(audioCodec && (meanVolumeDb === null || meanVolumeDb >= -65));
+    if (!opts.hasRealTalkingAnchor) {
+        errors.push('વાસ્તવિક ટૉકિંગ-એન્કર વિડિયો જનરેટ થયો નથી.');
+    }
     const checks = {
-        videoStream: videoOk ? 'PASS' : 'FAIL',
-        audioStream: audioOk ? 'PASS' : 'FAIL',
-        anchorVideo: videoOk && opts.hasLipSync ? 'PASS' : 'FAIL',
-        voiceGeneration: opts.hasVoice && audioOk ? 'PASS' : 'FAIL',
-        lipSync: opts.hasLipSync ? 'PASS' : 'FAIL',
+        gujaratiVoice: opts.hasVoice ? 'PASS' : 'FAIL',
+        voiceAudible: audioOk ? 'PASS' : 'FAIL',
+        audioStream: audioCodec ? 'PASS' : 'FAIL',
+        anchorVideo: opts.hasRealTalkingAnchor && videoOk ? 'PASS' : 'FAIL',
+        mouthMovement,
+        lipSync: opts.hasRealTalkingAnchor ? (mouthMovement === 'PASS' ? 'PASS' : 'REVIEW') : 'FAIL',
         newsVisuals: opts.hasVisuals ? 'PASS' : 'FAIL',
+        headlineGraphics: opts.hasGraphics ? 'PASS' : 'FAIL',
         subtitles: opts.hasSubtitles ? 'PASS' : 'FAIL',
-        finalAssembly: errors.length === 0 && videoOk && audioOk ? 'PASS' : 'FAIL',
+        finalMp4: errors.length === 0 && videoOk && audioOk && opts.hasRealTalkingAnchor ? 'PASS' : 'FAIL',
     };
+    const lipSyncVerificationNote = checks.lipSync === 'PASS'
+        ? `Lip-sync verified (motionScore=${motionScore})`
+        : checks.lipSync === 'REVIEW'
+            ? 'Lip-sync verification: NEEDS MANUAL REVIEW'
+            : 'Lip-sync verification: FAILED (Real talking-head model required)';
     return {
-        passed: errors.length === 0 && checks.finalAssembly === 'PASS',
+        passed: errors.length === 0 && checks.finalMp4 === 'PASS' && checks.anchorVideo === 'PASS',
+        lipSyncVerificationNote,
         fileSizeBytes,
         durationSec: Number(durationSec.toFixed(2)),
         width,
         height,
+        frameCount,
         videoCodec,
         audioCodec,
         meanVolumeDb,
+        motionScore,
         checks,
         errors,
     };

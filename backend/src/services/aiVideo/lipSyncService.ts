@@ -1,5 +1,4 @@
 import fs from 'fs';
-import path from 'path';
 import axios from 'axios';
 import FormData from 'form-data';
 import { execFile } from 'child_process';
@@ -13,126 +12,110 @@ export interface LipSyncInput {
   anchorImagePath: string;
   audioPath: string;
   outVideoPath: string;
-  width: number;
-  height: number;
-  fps?: number;
-  headlineGu?: string;
-  anchorNameGu?: string;
 }
 
 export interface LipSyncResult {
   success: boolean;
   providerUsed: string;
   durationSec: number;
+  motionScore: number;
+  lipMovementStatus: 'PASS' | 'REVIEW' | 'FAIL';
   message: string;
 }
 
 /**
- * Modular AI Lip-Sync Pipeline:
- * 1. Tries MuseTalk / Wav2Lip / SadTalker HTTP server if configured and healthy.
- * 2. Falls back to FFmpeg Audio-Reactive Talking Anchor Synthesis (studio camera motion +
- *    real-time audio-driven voice waveform bar + animated broadcast framing — never a static photo).
+ * Analyzes frame-to-frame pixel differences in the video to detect whether
+ * actual facial/mouth motion exists (rejecting static images or zoom-only stills).
+ */
+export async function analyzeVideoMotion(videoPath: string): Promise<{ hasMotion: boolean; meanDiff: number }> {
+  try {
+    const ffmpeg = getFfmpegPath();
+    // Sample first 6 seconds, compute frame-to-frame difference in center-face region via signalstats
+    const { stderr } = await execFileAsync(
+      ffmpeg,
+      [
+        '-t',
+        '6',
+        '-i',
+        videoPath,
+        '-vf',
+        'crop=iw*0.4:ih*0.4:iw*0.3:ih*0.25,tblend=all_mode=difference,signalstats',
+        '-f',
+        'null',
+        '-',
+      ],
+      { timeout: 30000 }
+    );
+    const matches = [...stderr.matchAll(/YAVG:([\d.]+)/g)].map((m) => parseFloat(m[1]));
+    if (matches.length === 0) return { hasMotion: false, meanDiff: 0 };
+    const avg = matches.reduce((a, b) => a + b, 0) / matches.length;
+    return { hasMotion: avg > 0.35, meanDiff: Number(avg.toFixed(3)) };
+  } catch {
+    return { hasMotion: false, meanDiff: 0 };
+  }
+}
+
+/**
+ * Strict AI Talking-Head / Lip-Sync Pipeline:
+ * 1. Tries configured MuseTalk server (POST /lipsync)
+ * 2. Tries configured Wav2Lip / SadTalker / LivePortrait / GPU talking-head endpoint
+ * 3. NEVER silently substitutes a static photo with zoom/pan as a talking anchor!
  */
 export async function generateTalkingAnchorClip(input: LipSyncInput): Promise<LipSyncResult> {
   const cfg = await getProviderConfig();
-  const fps = input.fps || 30;
   const durationSec = Math.max(3, await probeAudioDurationSec(input.audioPath));
 
-  // Priority 1: Remote/Local MuseTalk or Wav2Lip Server
-  if (cfg.musetalkUrl) {
+  const endpoints = [
+    { name: 'MUSETALK', url: cfg.musetalkUrl },
+    { name: 'WAV2LIP_OR_SADTALKER', url: cfg.gpuRenderUrl },
+  ].filter((e) => Boolean(e.url && e.url.trim()));
+
+  for (const ep of endpoints) {
     try {
       const form = new FormData();
       form.append('image', fs.createReadStream(input.anchorImagePath));
       form.append('audio', fs.createReadStream(input.audioPath));
-      const res = await axios.post(`${cfg.musetalkUrl.replace(/\/$/, '')}/lipsync`, form, {
+      const base = ep.url.replace(/\/$/, '');
+      const res = await axios.post(`${base}/lipsync`, form, {
         headers: form.getHeaders(),
         responseType: 'arraybuffer',
         timeout: 180000,
       });
+
       if (res.data && res.data.byteLength > 10000) {
         fs.writeFileSync(input.outVideoPath, Buffer.from(res.data));
+        const motion = await analyzeVideoMotion(input.outVideoPath);
+        if (!motion.hasMotion) {
+          return {
+            success: false,
+            providerUsed: ep.name,
+            durationSec,
+            motionScore: motion.meanDiff,
+            lipMovementStatus: 'FAIL',
+            message: `${ep.name} એ સ્થિર ઈમેજ જેવો વિડિયો આપ્યો (No facial/mouth motion detected, diff=${motion.meanDiff}).`,
+          };
+        }
         return {
           success: true,
-          providerUsed: 'MUSETALK_AI_LIPSYNC',
+          providerUsed: ep.name,
           durationSec,
-          message: 'MuseTalk AI Lip-Sync સફળતાપૂર્વક પૂર્ણ થયું.',
+          motionScore: motion.meanDiff,
+          lipMovementStatus: 'PASS',
+          message: `${ep.name} AI Lip-Sync સફળતાપૂર્વક પૂર્ણ થયું (motion=${motion.meanDiff}).`,
         };
       }
     } catch {
-      // Fallback gracefully to Audio-Reactive Studio Anchor below
+      // Try next configured talking-head model
     }
   }
 
-  // Priority 2: FFmpeg Audio-Reactive Talking Anchor Synthesis
-  // Combines subtle studio zoompan motion on the permanent anchor portrait +
-  // live audio-synchronized voice waveform bar driven by the Gujarati narration MP3.
-  const ffmpeg = getFfmpegPath();
-  const frames = Math.ceil(durationSec * fps);
-  const waveW = Math.round(input.width * 0.28);
-  const waveH = Math.round(input.height * 0.06);
-  const waveX = Math.round(input.width * 0.04);
-  const waveY = Math.round(input.height * 0.78);
-
-  const filterComplex = [
-    `[0:v]scale=${input.width * 2}:${input.height * 2}:force_original_aspect_ratio=increase,crop=${input.width * 2}:${input.height * 2},zoompan=z='min(zoom+0.0004,1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${input.width}x${input.height}:fps=${fps},setsar=1[bg]`,
-    `[1:a]aformat=channel_layouts=mono,showwaves=s=${waveW}x${waveH}:mode=cline:colors=#ED1C2E|#FFFFFF:rate=${fps}[waves]`,
-    `[bg][waves]overlay=x=${waveX}:y=${waveY}:shortest=1,format=yuv420p[vout]`,
-  ].join(';');
-
-  try {
-    await execFileAsync(
-      ffmpeg,
-      [
-        '-y',
-        '-loop',
-        '1',
-        '-i',
-        input.anchorImagePath,
-        '-i',
-        input.audioPath,
-        '-filter_complex',
-        filterComplex,
-        '-map',
-        '[vout]',
-        '-map',
-        '1:a',
-        '-c:v',
-        'libx264',
-        '-preset',
-        'veryfast',
-        '-r',
-        String(fps),
-        '-c:a',
-        'aac',
-        '-b:a',
-        '128k',
-        '-ar',
-        '44100',
-        '-ac',
-        '2',
-        '-t',
-        String(durationSec),
-        input.outVideoPath,
-      ],
-      { timeout: 180000 }
-    );
-
-    if (!fs.existsSync(input.outVideoPath) || fs.statSync(input.outVideoPath).size < 5000) {
-      throw new Error('ટૉકિંગ એન્કર ક્લિપ ખાલી બની.');
-    }
-
-    return {
-      success: true,
-      providerUsed: 'FFMPEG_AUDIO_REACTIVE_ANCHOR',
-      durationSec,
-      message: 'ઓડિયો-સિંક્રોનાઇઝ્ડ એન્કર વિડિયો સફળતાપૂર્વક તૈયાર થયો.',
-    };
-  } catch (err: any) {
-    return {
-      success: false,
-      providerUsed: 'FAILED',
-      durationSec: 0,
-      message: `એન્કર લિપ-સિંક નિષ્ફળ: ${err.message}`,
-    };
-  }
+  return {
+    success: false,
+    providerUsed: 'NONE',
+    durationSec: 0,
+    motionScore: 0,
+    lipMovementStatus: 'FAIL',
+    message:
+      'વાસ્તવિક AI Talking-Head / Lip-Sync મોડેલ (MuseTalk / Wav2Lip / SadTalker / LivePortrait) રૂપરેખાંકિત અથવા ચાલુ નથી. સ્ટેટિક ફોટોને AI ટૉકિંગ વિડિયો તરીકે માન્ય ગણવામાં આવતો નથી. કૃપા કરીને AI Provider Settings માં Lip-Sync સર્વર URL સેટ કરો અથવા તમારો રેકોર્ડ કરેલ ટૉકિંગ એન્કર વિડિયો (MP4) અપલોડ કરો.',
+  };
 }

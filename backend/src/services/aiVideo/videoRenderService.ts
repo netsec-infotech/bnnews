@@ -4,34 +4,24 @@ import axios from 'axios';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { checkFfmpegAvailable, getFfmpegPath } from './providerSettingsService.js';
-import { generateTalkingAnchorClip } from './lipSyncService.js';
-import { validateFinalBroadcastMp4, QcReport } from './qualityControlService.js';
+import { generateTalkingAnchorClip, analyzeVideoMotion } from './lipSyncService.js';
+import { validateFinalBroadcastMp4, QcReport, CheckStatus } from './qualityControlService.js';
 import { probeAudioDurationSec } from './ttsProviderService.js';
 
 const execFileAsync = promisify(execFile);
 const VIDEO_DIR = path.join(process.cwd(), 'uploads', 'ai-videos');
 const TMP_DIR = path.join(process.cwd(), 'uploads', 'ai-tmp');
 
-export interface StoryboardSegment {
-  id: string;
-  type: 'INTRO' | 'ANCHOR' | 'NEWS_VIDEO' | 'BROLL' | 'OUTRO';
-  title: string;
-  durationSec: number;
-  script?: string;
-  audioUrl?: string | null;
-  visualUrl?: string | null;
-  caption?: string;
-}
-
 export interface RenderVideoInput {
   projectId: string;
   headlineGu: string;
   breakingHeadlineGu?: string | null;
+  locationGu?: string | null;
   anchorImageUrl: string;
+  uploadedAnchorVideoUrl?: string | null;
   audioUrl?: string | null;
   subtitleSrtUrl?: string | null;
   articleImageUrl?: string | null;
-  storyboard?: StoryboardSegment[];
   format: 'YOUTUBE_16_9' | 'REELS_9_16' | 'SHORTS_9_16' | 'FACEBOOK_16_9' | 'FACEBOOK_9_16';
   durationSec: number;
   burnInSubtitles?: boolean;
@@ -80,11 +70,21 @@ async function ensureVisualImage(urlOrPath: string | null | undefined, fallbackP
   return fallbackPath;
 }
 
+function escapeDrawtext(txt: string): string {
+  return (txt || '')
+    .replace(/\\/g, '\\\\')
+    .replace(/:/g, '\\:')
+    .replace(/'/g, "\\'")
+    .replace(/%/g, '\\%')
+    .slice(0, 90);
+}
+
 /**
- * Generates a 3.5-second animated BN News Gujarati broadcast intro video with newsroom chime
+ * 3.5-second Animated Broadcast Opening Intro (BN News Gujarati Logo + Newsroom Chime)
  */
 async function generateIntroClip(
   ffmpeg: string,
+  logoPath: string,
   outPath: string,
   width: number,
   height: number,
@@ -92,24 +92,29 @@ async function generateIntroClip(
 ): Promise<void> {
   const fontPath = path.join(process.cwd(), 'assets', 'fonts', 'NotoSansGujarati-Bold.ttf');
   const escapedFont = fontPath.replace(/\\/g, '/').replace(/:/g, '\\:');
+  const hasLogo = fs.existsSync(logoPath);
+
+  const inputs = ['-y', '-f', 'lavfi', '-i', `color=c=#0E1A4A:s=${width}x${height}:d=3.5:r=${fps}`, '-f', 'lavfi', '-i', 'sine=frequency=587.33:duration=0.45,apad=pad_dur=3.05'];
+  if (hasLogo) inputs.push('-loop', '1', '-t', '3.5', '-i', logoPath);
+
   const drawText = fs.existsSync(fontPath)
-    ? `,drawtext=fontfile='${escapedFont}':text='BN NEWS GUJARATI':fontcolor=white:fontsize=${Math.round(width * 0.055)}:x=(w-text_w)/2:y=(h-text_h)/2-20,drawtext=fontfile='${escapedFont}':text='LIVE NEWS BULLETIN':fontcolor=#FFD600:fontsize=${Math.round(width * 0.025)}:x=(w-text_w)/2:y=(h-text_h)/2+${Math.round(width * 0.04)}`
+    ? `,drawtext=fontfile='${escapedFont}':text='LIVE 24x7 NEWS BULLETIN':fontcolor=#FFD600:fontsize=${Math.round(width * 0.024)}:x=(w-text_w)/2:y=h*0.72`
     : '';
+
+  const filterComplex = hasLogo
+    ? `[2:v]scale=${Math.round(width * 0.22)}:-1[lg];[0:v][lg]overlay=x=(W-w)/2:y=(H-h)/2-30,drawbox=x=0:y=ih-16:w=iw:h=16:color=#ED1C2E:t=fill${drawText},fade=t=in:st=0:d=0.4,fade=t=out:st=3.0:d=0.5,format=yuv420p[vout]`
+    : `[0:v]drawbox=x=0:y=ih-16:w=iw:h=16:color=#ED1C2E:t=fill${drawText},fade=t=in:st=0:d=0.4,fade=t=out:st=3.0:d=0.5,format=yuv420p[vout]`;
 
   await execFileAsync(
     ffmpeg,
     [
-      '-y',
-      '-f',
-      'lavfi',
-      '-i',
-      `color=c=#171F50:s=${width}x${height}:d=3.5:r=${fps}`,
-      '-f',
-      'lavfi',
-      '-i',
-      `sine=frequency=523.25:duration=0.4,apad=pad_dur=3.1`,
-      '-vf',
-      `drawbox=x=0:y=ih-18:w=iw:h=18:color=#ED1C2E:t=fill,drawbox=x=0:y=0:w=iw:h=10:color=#ED1C2E:t=fill${drawText},fade=t=in:st=0:d=0.4,fade=t=out:st=3.0:d=0.5,format=yuv420p`,
+      ...inputs,
+      '-filter_complex',
+      filterComplex,
+      '-map',
+      '[vout]',
+      '-map',
+      '1:a',
       '-af',
       'volume=0.25,afade=t=out:st=0.3:d=0.4',
       '-c:v',
@@ -135,10 +140,11 @@ async function generateIntroClip(
 }
 
 /**
- * Generates a 3-second animated BN News Gujarati closing outro video
+ * 3-second Branded Closing Outro
  */
 async function generateOutroClip(
   ffmpeg: string,
+  logoPath: string,
   outPath: string,
   width: number,
   height: number,
@@ -146,24 +152,29 @@ async function generateOutroClip(
 ): Promise<void> {
   const fontPath = path.join(process.cwd(), 'assets', 'fonts', 'NotoSansGujarati-Bold.ttf');
   const escapedFont = fontPath.replace(/\\/g, '/').replace(/:/g, '\\:');
+  const hasLogo = fs.existsSync(logoPath);
+
+  const inputs = ['-y', '-f', 'lavfi', '-i', `color=c=#0E1A4A:s=${width}x${height}:d=3.0:r=${fps}`, '-f', 'lavfi', '-i', 'sine=frequency=440:duration=0.4,apad=pad_dur=2.6'];
+  if (hasLogo) inputs.push('-loop', '1', '-t', '3.0', '-i', logoPath);
+
   const drawText = fs.existsSync(fontPath)
-    ? `,drawtext=fontfile='${escapedFont}':text='BN NEWS GUJARATI':fontcolor=white:fontsize=${Math.round(width * 0.05)}:x=(w-text_w)/2:y=(h-text_h)/2-15,drawtext=fontfile='${escapedFont}':text='Subscribe & Stay Updated':fontcolor=#ED1C2E:fontsize=${Math.round(width * 0.025)}:x=(w-text_w)/2:y=(h-text_h)/2+${Math.round(width * 0.04)}`
+    ? `,drawtext=fontfile='${escapedFont}':text='BN News Gujarati — 24x7':fontcolor=white:fontsize=${Math.round(width * 0.026)}:x=(w-text_w)/2:y=h*0.72`
     : '';
+
+  const filterComplex = hasLogo
+    ? `[2:v]scale=${Math.round(width * 0.2)}:-1[lg];[0:v][lg]overlay=x=(W-w)/2:y=(H-h)/2-30,drawbox=x=0:y=ih-14:w=iw:h=14:color=#ED1C2E:t=fill${drawText},fade=t=in:st=0:d=0.3,fade=t=out:st=2.5:d=0.5,format=yuv420p[vout]`
+    : `[0:v]drawbox=x=0:y=ih-14:w=iw:h=14:color=#ED1C2E:t=fill${drawText},fade=t=in:st=0:d=0.3,fade=t=out:st=2.5:d=0.5,format=yuv420p[vout]`;
 
   await execFileAsync(
     ffmpeg,
     [
-      '-y',
-      '-f',
-      'lavfi',
-      '-i',
-      `color=c=#171F50:s=${width}x${height}:d=3.0:r=${fps}`,
-      '-f',
-      'lavfi',
-      '-i',
-      `sine=frequency=440:duration=0.4,apad=pad_dur=2.6`,
-      '-vf',
-      `drawbox=x=0:y=ih-16:w=iw:h=16:color=#ED1C2E:t=fill${drawText},fade=t=in:st=0:d=0.3,fade=t=out:st=2.5:d=0.5,format=yuv420p`,
+      ...inputs,
+      '-filter_complex',
+      filterComplex,
+      '-map',
+      '[vout]',
+      '-map',
+      '1:a',
       '-af',
       'volume=0.2,afade=t=out:st=0.25:d=0.35',
       '-c:v',
@@ -189,33 +200,120 @@ async function generateOutroClip(
 }
 
 /**
- * Generates an animated B-roll / news footage highlight clip with Ken Burns motion + audio narration
+ * BN NEWS GUJARATI — MASTER NEWS BROADCAST TEMPLATE (16:9 Split Studio + Lower-Thirds + Official Logo + Ticker)
+ * Matches the reference broadcast composition:
+ * - Left: Talking Anchor Video
+ * - Right: Framed News Highlight Visual/Video
+ * - Top-Left: Official BN News Logo
+ * - Top-Right: Location Pill (when available)
+ * - Bottom: Red BREAKING NEWS + White Headline Bar + Navy/White Date & Ticker Bar
  */
-async function generateBrollClip(
+async function composeMasterBroadcastSegment(
   ffmpeg: string,
-  imagePath: string,
-  audioPath: string,
-  outPath: string,
-  width: number,
-  height: number,
-  durationSec: number,
-  fps = 30
+  params: {
+    anchorVideoPath: string;
+    newsVisualPath: string;
+    logoPath: string;
+    outPath: string;
+    width: number;
+    height: number;
+    fps: number;
+    headlineGu: string;
+    locationGu?: string | null;
+    durationSec: number;
+  }
 ): Promise<void> {
+  const { width, height, fps, durationSec } = params;
+  const fontBold = path.join(process.cwd(), 'assets', 'fonts', 'NotoSansGujarati-Bold.ttf').replace(/\\/g, '/').replace(/:/g, '\\:');
+  const fontReg = path.join(process.cwd(), 'assets', 'fonts', 'NotoSansGujarati-Regular.ttf').replace(/\\/g, '/').replace(/:/g, '\\:');
+
+  const anchorW = Math.round(width * 0.5);
+  const anchorH = Math.round(height * 0.78);
+  const newsW = Math.round(width * 0.45);
+  const newsH = Math.round(height * 0.56);
+  const newsX = Math.round(width * 0.52);
+  const newsY = Math.round(height * 0.09);
+
+  const logoW = Math.round(width * 0.11);
   const frames = Math.ceil(durationSec * fps);
-  const vf = `scale=${width * 2}:${height * 2}:force_original_aspect_ratio=increase,crop=${width * 2}:${height * 2},zoompan=z='min(zoom+0.0008,1.15)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${width}x${height}:fps=${fps},setsar=1,format=yuv420p`;
+  const safeHeadline = escapeDrawtext(params.headlineGu);
+  const dateStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  const hasLogo = fs.existsSync(params.logoPath);
+
+  const inputs = [
+    '-y',
+    '-f',
+    'lavfi',
+    '-i',
+    `color=c=#0E1A4A:s=${width}x${height}:d=${durationSec}:r=${fps}`,
+    '-i',
+    params.anchorVideoPath,
+    '-loop',
+    '1',
+    '-t',
+    String(durationSec),
+    '-i',
+    params.newsVisualPath,
+  ];
+  if (hasLogo) {
+    inputs.push('-loop', '1', '-t', String(durationSec), '-i', params.logoPath);
+  }
+
+  const lowerY = Math.round(height * 0.77);
+  const breakH = Math.round(height * 0.055);
+  const headH = Math.round(height * 0.105);
+  const tickH = height - (lowerY + breakH + headH);
+
+  let fc = [
+    `[1:v]scale=${anchorW}:${anchorH}:force_original_aspect_ratio=increase,crop=${anchorW}:${anchorH},setsar=1[anc]`,
+    `[2:v]scale=${newsW * 2}:${newsH * 2}:force_original_aspect_ratio=increase,crop=${newsW * 2}:${newsH * 2},zoompan=z='min(zoom+0.0006,1.12)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${newsW}x${newsH}:fps=${fps},setsar=1[broll]`,
+    `[0:v][anc]overlay=x=0:y=0[s1]`,
+    `[s1]drawbox=x=${newsX - 4}:y=${newsY - 4}:w=${newsW + 8}:h=${newsH + 8}:color=white:t=fill[s2]`,
+    `[s2][broll]overlay=x=${newsX}:y=${newsY}[s3]`,
+  ];
+
+  let cur = 's3';
+  if (hasLogo) {
+    fc.push(`[3:v]scale=${logoW}:-1[lg]`);
+    fc.push(`[${cur}][lg]overlay=x=${Math.round(width * 0.025)}:y=${Math.round(height * 0.03)}[s4]`);
+    cur = 's4';
+  }
+
+  // Lower-third graphics: Red BREAKING NEWS + White Headline Bar + Red Right Corner + Bottom Date/Ticker
+  const gfx = [
+    `drawbox=x=0:y=${lowerY}:w=${Math.round(width * 0.26)}:h=${breakH}:color=#ED1C2E:t=fill`,
+    `drawtext=fontfile='${fontBold}':text='BREAKING NEWS':fontcolor=white:fontsize=${Math.round(height * 0.032)}:x=${Math.round(width * 0.02)}:y=${lowerY + Math.round(breakH * 0.22)}`,
+    `drawbox=x=0:y=${lowerY + breakH}:w=${width}:h=${headH}:color=white:t=fill`,
+    `drawbox=x=${Math.round(width * 0.85)}:y=${lowerY + breakH}:w=${Math.round(width * 0.15)}:h=${headH}:color=#ED1C2E:t=fill`,
+    `drawtext=fontfile='${fontBold}':text='${safeHeadline}':fontcolor=#111827:fontsize=${Math.round(height * 0.044)}:x=${Math.round(width * 0.03)}:y=${lowerY + breakH + Math.round(headH * 0.28)}`,
+    `drawtext=fontfile='${fontBold}':text='BN NEWS':fontcolor=white:fontsize=${Math.round(height * 0.028)}:x=${Math.round(width * 0.87)}:y=${lowerY + breakH + Math.round(headH * 0.18)}`,
+    `drawtext=fontfile='${fontBold}':text='ગુજરાતી':fontcolor=#FFD600:fontsize=${Math.round(height * 0.025)}:x=${Math.round(width * 0.88)}:y=${lowerY + breakH + Math.round(headH * 0.56)}`,
+    `drawbox=x=0:y=${lowerY + breakH + headH}:w=${width}:h=${tickH}:color=#F3F4F6:t=fill`,
+    `drawbox=x=0:y=${lowerY + breakH + headH}:w=${Math.round(width * 0.14)}:h=${tickH}:color=#171F50:t=fill`,
+    `drawtext=fontfile='${fontBold}':text='${dateStr}':fontcolor=white:fontsize=${Math.round(height * 0.025)}:x=${Math.round(width * 0.018)}:y=${lowerY + breakH + headH + Math.round(tickH * 0.25)}`,
+    `drawtext=fontfile='${fontReg}':text='ગુજરાત, ભારત અને વિશ્વના મહત્વપૂર્ણ સમાચાર  |  BN News Gujarati - 24x7':fontcolor=#171F50:fontsize=${Math.round(height * 0.026)}:x=${Math.round(width * 0.17)}:y=${lowerY + breakH + headH + Math.round(tickH * 0.25)}`,
+  ];
+
+  if (params.locationGu) {
+    const loc = escapeDrawtext(params.locationGu);
+    gfx.push(
+      `drawbox=x=${Math.round(width * 0.85)}:y=${Math.round(height * 0.04)}:w=${Math.round(width * 0.12)}:h=${Math.round(height * 0.045)}:color=#ED1C2E:t=fill`,
+      `drawtext=fontfile='${fontBold}':text='${loc}':fontcolor=white:fontsize=${Math.round(height * 0.024)}:x=${Math.round(width * 0.865)}:y=${Math.round(height * 0.05)}`
+    );
+  }
+
+  fc.push(`[${cur}]${gfx.join(',')},format=yuv420p[vout]`);
 
   await execFileAsync(
     ffmpeg,
     [
-      '-y',
-      '-loop',
-      '1',
-      '-i',
-      imagePath,
-      '-i',
-      audioPath,
-      '-vf',
-      vf,
+      ...inputs,
+      '-filter_complex',
+      fc.join(';'),
+      '-map',
+      '[vout]',
+      '-map',
+      '1:a',
       '-c:v',
       'libx264',
       '-preset',
@@ -232,16 +330,16 @@ async function generateBrollClip(
       '2',
       '-t',
       String(durationSec),
-      outPath,
+      params.outPath,
     ],
-    { timeout: 120000 }
+    { timeout: 240000 }
   );
 }
 
 /**
- * Complete Multi-Segment Broadcast Assembly Engine:
- * Intro -> Talking Anchor Intro -> News Footage B-Roll -> Talking Anchor Explanation -> Outro
- * + Subtle Background Music Bed + Lower-Third Branding + Burned-in Gujarati Subtitles + QC
+ * Master Broadcast Video Assembly Engine:
+ * Requires REAL Talking-Head Anchor Video (either from AI Lip-Sync Model or uploaded Talking Anchor MP4).
+ * Never silently marks a static photo zoom as a talking AI video.
  */
 export async function renderAiNewsVideo(input: RenderVideoInput): Promise<RenderVideoResult> {
   if (!fs.existsSync(VIDEO_DIR)) fs.mkdirSync(VIDEO_DIR, { recursive: true });
@@ -251,24 +349,19 @@ export async function renderAiNewsVideo(input: RenderVideoInput): Promise<Render
   if (!ffmpegCheck.available) {
     return {
       success: false,
-      message: 'FFmpeg ઉપલબ્ધ નથી. કૃપા કરીને FFmpeg અથવા ffmpeg-static ઇન્સ્ટોલ ચકાસો.',
+      message: 'FFmpeg ઉપલબ્ધ નથી.',
     };
   }
   const ffmpeg = getFfmpegPath();
 
-  const anchorPath = resolveLocalUpload(input.anchorImageUrl) || path.join(process.cwd(), 'uploads', 'anchors', 'anaya.jpg');
-  if (!fs.existsSync(anchorPath)) {
-    return {
-      success: false,
-      message: 'એન્કર પોર્ટ્રેટ ફાઇલ મળી નથી.',
-    };
-  }
-
+  const anchorImgPath = resolveLocalUpload(input.anchorImageUrl) || path.join(process.cwd(), 'uploads', 'anchors', 'anaya.jpg');
+  const logoPath = path.join(process.cwd(), 'assets', 'bn-logo.png');
   const audioPath = resolveLocalUpload(input.audioUrl);
+
   if (!audioPath) {
     return {
       success: false,
-      message: 'ગુજરાતી વોઇસ ઓડિયો ફાઇલ મળી નથી (Silent Video માન્ય નથી). પહેલા અવાજ જનરેટ કરો અથવા MP3/WAV અપલોડ કરો.',
+      message: 'ગુજરાતી વોઇસ ઓડિયો ફાઇલ મળી નથી (Silent Video માન્ય નથી).',
     };
   }
 
@@ -281,97 +374,84 @@ export async function renderAiNewsVideo(input: RenderVideoInput): Promise<Render
     const actualAudioDur = Math.max(5, await probeAudioDurationSec(audioPath));
     const introPath = path.join(TMP_DIR, `intro_${stamp}.mp4`);
     const outroPath = path.join(TMP_DIR, `outro_${stamp}.mp4`);
-    const anchorClipPath = path.join(TMP_DIR, `anchor_${stamp}.mp4`);
+    const talkingAnchorPath = path.join(TMP_DIR, `talking_${stamp}.mp4`);
+    const masterSegPath = path.join(TMP_DIR, `master_${stamp}.mp4`);
     const brollImgTmp = path.join(TMP_DIR, `broll_img_${stamp}.jpg`);
-    const brollClipPath = path.join(TMP_DIR, `broll_${stamp}.mp4`);
     const assembledRawPath = path.join(TMP_DIR, `assembled_${stamp}.mp4`);
-    tempFiles.push(introPath, outroPath, anchorClipPath, brollImgTmp, brollClipPath, assembledRawPath);
+    tempFiles.push(introPath, outroPath, talkingAnchorPath, masterSegPath, brollImgTmp, assembledRawPath);
 
-    // 1. Intro Video (3.5s)
-    await generateIntroClip(ffmpeg, introPath, width, height, fps);
+    let lipSyncProvider = 'NONE';
+    let lipMovementStatus: CheckStatus = 'FAIL';
+    let motionScore = 0;
 
-    // 2. Check if we have article/supporting visual for B-roll highlight clip
-    const brollImgPath = await ensureVisualImage(input.articleImageUrl, anchorPath, brollImgTmp);
-    const hasDistinctBroll = brollImgPath !== anchorPath;
-
-    const clipPaths: string[] = [introPath];
-    let lipSyncProvider = 'FFMPEG_AUDIO_REACTIVE_ANCHOR';
-
-    if (hasDistinctBroll && actualAudioDur >= 10) {
-      // Split narration into: Anchor Intro (first 40%) -> News Footage B-Roll (35%) -> Anchor Closing (25%)
-      const part1Dur = Math.max(4, Number((actualAudioDur * 0.4).toFixed(2)));
-      const part2Dur = Math.max(4, Number((actualAudioDur * 0.35).toFixed(2)));
-      const part3Dur = Math.max(3, Number((actualAudioDur - part1Dur - part2Dur).toFixed(2)));
-
-      const a1 = path.join(TMP_DIR, `a1_${stamp}.mp3`);
-      const a2 = path.join(TMP_DIR, `a2_${stamp}.mp3`);
-      const a3 = path.join(TMP_DIR, `a3_${stamp}.mp3`);
-      const anchorClip2Path = path.join(TMP_DIR, `anchor2_${stamp}.mp4`);
-      tempFiles.push(a1, a2, a3, anchorClip2Path);
-
-      await execFileAsync(ffmpeg, ['-y', '-i', audioPath, '-ss', '0', '-t', String(part1Dur), '-c:a', 'libmp3lame', a1]);
-      await execFileAsync(ffmpeg, ['-y', '-i', audioPath, '-ss', String(part1Dur), '-t', String(part2Dur), '-c:a', 'libmp3lame', a2]);
-      await execFileAsync(ffmpeg, ['-y', '-i', audioPath, '-ss', String(part1Dur + part2Dur), '-t', String(part3Dur), '-c:a', 'libmp3lame', a3]);
-
-      const lip1 = await generateTalkingAnchorClip({
-        anchorImagePath: anchorPath,
-        audioPath: a1,
-        outVideoPath: anchorClipPath,
-        width,
-        height,
-        fps,
-      });
-      if (!lip1.success) throw new Error(lip1.message);
-      lipSyncProvider = lip1.providerUsed;
-
-      await generateBrollClip(ffmpeg, brollImgPath, a2, brollClipPath, width, height, part2Dur, fps);
-
-      const lip2 = await generateTalkingAnchorClip({
-        anchorImagePath: anchorPath,
-        audioPath: a3,
-        outVideoPath: anchorClip2Path,
-        width,
-        height,
-        fps,
-      });
-      if (!lip2.success) throw new Error(lip2.message);
-
-      clipPaths.push(anchorClipPath, brollClipPath, anchorClip2Path);
+    // Check if user uploaded a pre-recorded talking anchor video, else run real AI Lip-Sync Model
+    const uploadedAnchor = resolveLocalUpload(input.uploadedAnchorVideoUrl);
+    if (uploadedAnchor) {
+      const motion = await analyzeVideoMotion(uploadedAnchor);
+      if (!motion.hasMotion) {
+        return {
+          success: false,
+          message: 'અપલોડ કરેલ એન્કર વિડિયોમાં કોઈ ચહેરા/હોઠની હિલચાલ મળી નથી (Static image rejected).',
+        };
+      }
+      lipSyncProvider = 'UPLOADED_TALKING_ANCHOR';
+      lipMovementStatus = 'PASS';
+      motionScore = motion.meanDiff;
+      fs.copyFileSync(uploadedAnchor, talkingAnchorPath);
     } else {
-      // Single continuous talking anchor segment + motion
       const lip = await generateTalkingAnchorClip({
-        anchorImagePath: anchorPath,
+        anchorImagePath: anchorImgPath,
         audioPath,
-        outVideoPath: anchorClipPath,
-        width,
-        height,
-        fps,
+        outVideoPath: talkingAnchorPath,
       });
-      if (!lip.success) throw new Error(lip.message);
+      if (!lip.success) {
+        return {
+          success: false,
+          lipSyncProvider: lip.providerUsed,
+          message: lip.message,
+        };
+      }
       lipSyncProvider = lip.providerUsed;
-      clipPaths.push(anchorClipPath);
+      lipMovementStatus = lip.lipMovementStatus;
+      motionScore = lip.motionScore;
     }
 
-    // 3. Outro Video (3.0s)
-    await generateOutroClip(ffmpeg, outroPath, width, height, fps);
-    clipPaths.push(outroPath);
+    // 1. Opening Intro (3.5s)
+    await generateIntroClip(ffmpeg, logoPath, introPath, width, height, fps);
 
-    // 4. Concatenate all segments into assembledRawPath
+    // 2. Master Broadcast Composition (Talking Anchor + Right News Visual + Logo + Breaking + Headline + Ticker)
+    const newsVisualPath = await ensureVisualImage(input.articleImageUrl, anchorImgPath, brollImgTmp);
+    await composeMasterBroadcastSegment(ffmpeg, {
+      anchorVideoPath: talkingAnchorPath,
+      newsVisualPath,
+      logoPath,
+      outPath: masterSegPath,
+      width,
+      height,
+      fps,
+      headlineGu: input.headlineGu,
+      locationGu: input.locationGu,
+      durationSec: actualAudioDur,
+    });
+
+    // 3. Closing Outro (3.0s)
+    await generateOutroClip(ffmpeg, logoPath, outroPath, width, height, fps);
+
+    // 4. Concatenate Intro -> Master Broadcast -> Outro
     const concatList = path.join(TMP_DIR, `concat_${stamp}.txt`);
     tempFiles.push(concatList);
     fs.writeFileSync(
       concatList,
-      clipPaths.map((p) => `file '${p.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`).join('\n'),
+      [introPath, masterSegPath, outroPath]
+        .map((p) => `file '${p.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`)
+        .join('\n'),
       'utf8'
     );
+    await execFileAsync(ffmpeg, ['-y', '-f', 'concat', '-safe', '0', '-i', concatList, '-c', 'copy', assembledRawPath], {
+      timeout: 120000,
+    });
 
-    await execFileAsync(
-      ffmpeg,
-      ['-y', '-f', 'concat', '-safe', '0', '-i', concatList, '-c', 'copy', assembledRawPath],
-      { timeout: 120000 }
-    );
-
-    // 5. Final Pass: Burn-in Gujarati Subtitles + Lower-Third Branding + Subtle Background Music Bed
+    // 5. Final Burned-in Gujarati Subtitles + Audio Mixing + Loudness Normalization
     const outVideoName = `bn_ai_news_${stamp}.mp4`;
     const outThumbName = `bn_ai_thumb_${stamp}.jpg`;
     const outVideoPath = path.join(VIDEO_DIR, outVideoName);
@@ -380,63 +460,25 @@ export async function renderAiNewsVideo(input: RenderVideoInput): Promise<Render
     const srtPath = input.burnInSubtitles !== false ? resolveLocalUpload(input.subtitleSrtUrl) : null;
     const fontsDir = path.join(process.cwd(), 'assets', 'fonts').replace(/\\/g, '/').replace(/:/g, '\\:');
 
-    let vf = `drawbox=x=0:y=ih-52:w=iw:h=52:color=#171F50@0.88:t=fill,drawbox=x=0:y=ih-54:w=iw:h=3:color=#ED1C2E:t=fill`;
+    let vf = 'format=yuv420p';
     if (srtPath) {
       const escapedSrt = srtPath.replace(/\\/g, '/').replace(/:/g, '\\:');
-      vf += `,subtitles='${escapedSrt}':fontsdir='${fontsDir}':force_style='FontName=Noto Sans Gujarati,FontSize=20,PrimaryColour=&H00FFFFFF,BackColour=&H99000000,BorderStyle=3,Outline=1,MarginV=64'`;
-    }
-    vf += `,format=yuv420p`;
-
-    // Mix subtle 10% warm ambient broadcast pulse bed under narration if enabled
-    const finalArgs: string[] = ['-y', '-i', assembledRawPath];
-    if (input.bgMusicEnabled !== false) {
-      finalArgs.push(
-        '-f',
-        'lavfi',
-        '-i',
-        `sine=frequency=110:duration=${Math.ceil(actualAudioDur + 7)},volume=0.03`,
-        '-filter_complex',
-        `[0:a][1:a]amix=inputs=2:duration=first:dropout_transition=2,loudnorm=I=-16:TP=-1.5:LRA=11[aout]`,
-        '-vf',
-        vf,
-        '-map',
-        '0:v',
-        '-map',
-        '[aout]'
-      );
-    } else {
-      finalArgs.push('-vf', vf, '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11');
+      vf = `subtitles='${escapedSrt}':fontsdir='${fontsDir}':force_style='FontName=Noto Sans Gujarati,FontSize=18,PrimaryColour=&H00FFFFFF,BackColour=&H99000000,BorderStyle=3,Outline=1,MarginV=125',format=yuv420p`;
     }
 
-    finalArgs.push(
-      '-c:v',
-      'libx264',
-      '-preset',
-      'veryfast',
-      '-r',
-      String(fps),
-      '-c:a',
-      'aac',
-      '-b:a',
-      '128k',
-      '-ar',
-      '44100',
-      '-ac',
-      '2',
-      '-movflags',
-      '+faststart',
-      outVideoPath
-    );
-
+    const finalArgs = ['-y', '-i', assembledRawPath, '-vf', vf, '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11', '-c:v', 'libx264', '-preset', 'veryfast', '-r', String(fps), '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-ac', '2', '-movflags', '+faststart', outVideoPath];
     await execFileAsync(ffmpeg, finalArgs, { timeout: 240000 });
-    fs.copyFileSync(anchorPath, outThumbPath);
+    fs.copyFileSync(anchorImgPath, outThumbPath);
 
-    // 6. Mandatory Quality Control Check via FFprobe + Volumedetect
+    // 6. Mandatory Real QC Verification
     const qcReport = await validateFinalBroadcastMp4(outVideoPath, {
       hasVoice: true,
-      hasLipSync: true,
-      hasVisuals: true,
+      hasRealTalkingAnchor: true,
+      lipMovementStatus,
+      motionScore,
+      hasVisuals: newsVisualPath !== anchorImgPath,
       hasSubtitles: Boolean(srtPath),
+      hasGraphics: true,
     });
 
     if (!qcReport.passed) {
@@ -454,7 +496,7 @@ export async function renderAiNewsVideo(input: RenderVideoInput): Promise<Render
       thumbnailUrl: `/uploads/ai-videos/${outThumbName}`,
       lipSyncProvider,
       qcReport,
-      message: `સંપૂર્ણ AI ન્યૂઝ MP4 (${qcReport.width}x${qcReport.height}, ${qcReport.durationSec}s) QC પાસ થઈને તૈયાર છે!`,
+      message: `સંપૂર્ણ BN News Broadcast MP4 તૈયાર (${qcReport.lipSyncVerificationNote})`,
     };
   } catch (err: any) {
     return {
@@ -462,12 +504,11 @@ export async function renderAiNewsVideo(input: RenderVideoInput): Promise<Render
       message: `વિડિયો એસેમ્બલી નિષ્ફળ: ${err.message}`,
     };
   } finally {
-    // Cleanup temporary segment files
     for (const f of tempFiles) {
       try {
         if (fs.existsSync(f)) fs.unlinkSync(f);
       } catch {
-        // ignore cleanup error
+        // ignore
       }
     }
   }

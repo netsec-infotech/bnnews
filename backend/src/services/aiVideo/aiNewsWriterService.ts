@@ -25,6 +25,7 @@ export interface SpeakerSegment {
 export interface GeneratedScriptResult {
   headlineGu: string;
   breakingHeadlineGu: string;
+  locationGu: string | null;
   introGu: string;
   scriptGu: string;
   closingGu: string;
@@ -42,14 +43,57 @@ const SENSITIVE_KEYWORDS = [
   'accident', 'court', 'arrest', 'scam', 'politics', 'health', 'police',
 ];
 
+const GUJARAT_LOCATIONS = [
+  'અમદાવાદ', 'સુરત', 'વડોદરા', 'રાજકોટ', 'ભાવનગર', 'જામનગર', 'જૂનાગઢ',
+  'ગાંધીનગર', 'આણંદ', 'નડિયાદ', 'ભરૂચ', 'વલસાડ', 'વાપી', 'મહેસાણા',
+  'પાલનપુર', 'ભુજ', 'કચ્છ', 'મોરબી', 'પોરબંદર', 'દ્વારકા', 'સોમનાથ',
+  'નર્મદા', 'સ્ટેચ્યુ ઓફ યુનિટી', 'દિલ્હી', 'મુંબઈ', 'ગુજરાત', 'ભારત',
+];
+
 export function detectSensitiveNews(text: string): boolean {
   const lower = text.toLowerCase();
   return SENSITIVE_KEYWORDS.some((kw) => lower.includes(kw.toLowerCase()));
 }
 
+export function extractLocationGu(text: string): string | null {
+  for (const loc of GUJARAT_LOCATIONS) {
+    if (text.includes(loc)) return loc;
+  }
+  return null;
+}
+
 function cleanPlainText(htmlOrText: string): string {
   return (htmlOrText || '')
     .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Converts written news text into smooth, spoken Gujarati newsreader sentences
+ */
+export function optimizeForGujaratiSpeech(text: string): string {
+  return cleanPlainText(text)
+    .replace(/\bGoogle Maps\b/gi, 'ગૂગલ મેપ્સ')
+    .replace(/\bAir Quality Index\b/gi, 'એર ક્વોલિટી ઇન્ડેક્સ')
+    .replace(/\bAir Quality\b/gi, 'હવાની ગુણવત્તા')
+    .replace(/\bAQI\b/g, 'એ.ક્યુ.આઈ.')
+    .replace(/\bAI\b/g, 'એ.આઈ.')
+    .replace(/\bPM\b/g, 'પ્રધાનમંત્રી')
+    .replace(/\bCM\b/g, 'મુખ્યમંત્રી')
+    .replace(/\bRBI\b/g, 'આર.બી.આઈ.')
+    .replace(/\bGST\b/g, 'જી.એસ.ટી.')
+    .replace(/\bISRO\b/g, 'ઇસરો')
+    .replace(/\bUpdate\b/gi, 'અપડેટ')
+    .replace(/\bDigital\b/gi, 'ડિજિટલ')
+    .replace(/\bSmart\b/gi, 'સ્માર્ટ')
+    .replace(/\bOnline\b/gi, 'ઓનલાઇન')
+    .replace(/\bVideo\b/gi, 'વિડિયો')
+    .replace(/\bMobile\b/gi, 'મોબાઇલ')
+    .replace(/\bદા\.ત\./g, 'દાખલા તરીકે')
+    .replace(/\bરૂ\./g, 'રૂપિયા ')
+    .replace(/\bકિ\.મી\./g, 'કિલોમીટર')
+    .replace(/[:;–—]/g, ', ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -81,8 +125,18 @@ function buildConversationSegments(
   ];
 }
 
+function getDefaultOpening(anchorMode: 'ANAYA' | 'DHRUV' | 'CONVERSATION'): string {
+  if (anchorMode === 'DHRUV') {
+    return 'નમસ્કાર, તમે જોઈ રહ્યા છો BN News ગુજરાતી. હું ધ્રુવ, આપનું સ્વાગત કરું છું આજના મુખ્ય સમાચાર સાથે. ચાલો, સૌપ્રથમ નજર કરીએ આજના મહત્વના સમાચાર પર.';
+  }
+  return 'નમસ્કાર, તમે જોઈ રહ્યા છો BN News ગુજરાતી. હું અનાયા, આપનું સ્વાગત કરું છું આજના મુખ્ય સમાચાર સાથે. ચાલો, સૌપ્રથમ નજર કરીએ આજના મહત્વના સમાચાર પર.';
+}
+
+const DEFAULT_CLOSING =
+  'આજના મુખ્ય સમાચાર અહીં પૂર્ણ થાય છે. વધુ અપડેટ્સ માટે BN News ગુજરાતી સાથે જોડાયેલા રહો. નમસ્કાર.';
+
 function buildFactualFallbackScript(input: GenerateScriptInput): GeneratedScriptResult {
-  const plain = cleanPlainText(input.content);
+  const plain = optimizeForGujaratiSpeech(input.content);
   const sentences = plain
     .split(/(?<=[.!?।])\s+/)
     .map((s) => s.trim())
@@ -92,16 +146,17 @@ function buildFactualFallbackScript(input: GenerateScriptInput): GeneratedScript
   const bodyCore = sentences.slice(0, maxSentences).join(' ') || plain.substring(0, 600);
   const sourceNote = input.sourceName ? `${input.sourceName} ના અહેવાલ મુજબ, ` : '';
 
-  const headlineGu = input.headline.trim().slice(0, 120);
+  const headlineGu = optimizeForGujaratiSpeech(input.headline).slice(0, 120);
   const breakingHeadlineGu = headlineGu.slice(0, 80);
-  const introGu = 'નમસ્કાર, આપ જોઈ રહ્યા છો BN News Gujarati. આવો જાણીએ આજના મહત્વના સમાચાર.';
-  const scriptGu = `${sourceNote}${bodyCore}`;
-  const closingGu = 'આ સમાચાર સાથે હાલ પૂરતું. વધુ સમાચાર માટે જોડાયેલા રહો BN News Gujarati સાથે.';
   const mode = input.anchorMode || 'ANAYA';
+  const introGu = getDefaultOpening(mode);
+  const scriptGu = `${sourceNote}${bodyCore}`;
+  const closingGu = DEFAULT_CLOSING;
 
   return {
     headlineGu,
     breakingHeadlineGu,
+    locationGu: extractLocationGu(`${input.headline} ${input.content}`),
     introGu,
     scriptGu,
     closingGu,
@@ -113,36 +168,37 @@ function buildFactualFallbackScript(input: GenerateScriptInput): GeneratedScript
     socialCaption: `${headlineGu} | BN News Gujarati`,
     socialHashtags: '#BNNewsGujarati #GujaratNews #BreakingNews #ગુજરાતસમાચાર',
     isSensitive: detectSensitiveNews(`${input.headline} ${plain}`),
-    llmProviderUsed: 'FACTUAL_FORMATTER',
+    llmProviderUsed: 'FACTUAL_GUJARATI_SPEECH_FORMATTER',
   };
 }
 
 function buildPrompt(input: GenerateScriptInput): string {
   const plain = cleanPlainText(input.content).slice(0, 4000);
   const wordsTarget = Math.max(60, Math.round(((input.targetDurationSec || 60) / 60) * 130));
+  const anchorName = input.anchorMode === 'DHRUV' ? 'ધ્રુવ' : 'અનાયા';
   return `You are a senior Gujarati television news producer for BN News Gujarati.
-Convert the following verified news source into a professional Gujarati TV news broadcast script.
+Convert the following verified news source into a native, spoken Gujarati TV news broadcast script.
 
-STRICT FACTUALITY RULES:
-1. Preserve exact factual meaning from the source.
-2. NEVER fabricate quotes, casualty numbers, dates, locations, or unverified facts.
-3. Clearly distinguish allegations from confirmed facts (e.g. "આક્ષેપ મુજબ", "અહેવાલ મુજબ").
-4. Mention source attribution (${input.sourceName || 'સૂત્રો'}) when appropriate.
-5. Use natural spoken Gujarati broadcast sentences (~${wordsTarget} words for ${input.targetDurationSec || 60} seconds).
-6. Expand abbreviations and convert numbers/dates/currency into natural spoken Gujarati.
-7. Script Style: ${input.scriptStyle || 'Regular News'}.
+STRICT SPEECH & FACTUALITY RULES:
+1. Preserve exact factual meaning from the source. NEVER fabricate quotes, casualty numbers, dates, or locations.
+2. Rewrite long written sentences into short, crisp, spoken Gujarati TV news sentences (~${wordsTarget} words).
+3. Add natural commas for broadcast pauses.
+4. Transliterate English words/terms into natural Gujarati script (e.g., Google Maps -> ગૂગલ મેપ્સ, Air Quality -> એર ક્વોલિટી) so the Gujarati voice pronounces everything naturally without Hindi/English accent shifts.
+5. Expand abbreviations and convert numbers/dates/currency into natural spoken Gujarati.
+6. Mention source attribution (${input.sourceName || 'સૂત્રો'}) when appropriate.
 
 SOURCE HEADLINE: ${input.headline}
 CATEGORY: ${input.categoryName || 'ગુજરાત'}
 SOURCE CONTENT: ${plain}
 
-Return ONLY valid JSON with exact keys:
+Return ONLY valid JSON:
 {
-  "headlineGu": "short engaging TV headline in Gujarati",
-  "breakingHeadlineGu": "shorter ticker headline in Gujarati (max 80 chars)",
-  "introGu": "નમસ્કાર, આપ જોઈ રહ્યા છો BN News Gujarati. આવો જાણીએ આજના મહત્વના સમાચાર.",
-  "scriptGu": "complete spoken Gujarati news body without fabricating facts",
-  "closingGu": "આ સમાચાર સાથે હાલ પૂરતું. વધુ સમાચાર માટે જોડાયેલા રહો BN News Gujarati સાથે.",
+  "headlineGu": "short engaging TV headline in Gujarati (max 100 chars)",
+  "breakingHeadlineGu": "shorter ticker headline in Gujarati (max 70 chars)",
+  "locationGu": "city or region name in Gujarati if mentioned, else null",
+  "introGu": "નમસ્કાર, તમે જોઈ રહ્યા છો BN News ગુજરાતી. હું ${anchorName}, આપનું સ્વાગત કરું છું આજના મુખ્ય સમાચાર સાથે. ચાલો, સૌપ્રથમ નજર કરીએ આજના મહત્વના સમાચાર પર.",
+  "scriptGu": "complete spoken Gujarati news body optimized for native Gujarati TTS",
+  "closingGu": "આજના મુખ્ય સમાચાર અહીં પૂર્ણ થાય છે. વધુ અપડેટ્સ માટે BN News ગુજરાતી સાથે જોડાયેલા રહો. નમસ્કાર.",
   "suggestedVisuals": [
     { "type": "ARTICLE_IMAGE", "description": "visual suggestion in Gujarati", "sourceType": "ARTICLE" }
   ],
@@ -156,6 +212,7 @@ export async function generateGujaratiBroadcastScript(input: GenerateScriptInput
   const prompt = buildPrompt(input);
   const mode = input.anchorMode || 'ANAYA';
   const sensitive = detectSensitiveNews(`${input.headline} ${input.content}`);
+  const fallbackLoc = extractLocationGu(`${input.headline} ${input.content}`);
 
   const parseJsonResponse = (raw: string, providerName: string): GeneratedScriptResult | null => {
     try {
@@ -163,12 +220,13 @@ export async function generateGujaratiBroadcastScript(input: GenerateScriptInput
       const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
       if (!jsonMatch) return null;
       const parsed = JSON.parse(jsonMatch[0]);
-      const introGu = parsed.introGu || 'નમસ્કાર, આપ જોઈ રહ્યા છો BN News Gujarati. આવો જાણીએ આજના મહત્વના સમાચાર.';
-      const scriptGu = parsed.scriptGu || cleanPlainText(input.content).slice(0, 600);
-      const closingGu = parsed.closingGu || 'આ સમાચાર સાથે હાલ પૂરતું. વધુ સમાચાર માટે જોડાયેલા રહો BN News Gujarati સાથે.';
+      const introGu = parsed.introGu || getDefaultOpening(mode);
+      const scriptGu = optimizeForGujaratiSpeech(parsed.scriptGu || cleanPlainText(input.content).slice(0, 600));
+      const closingGu = parsed.closingGu || DEFAULT_CLOSING;
       return {
         headlineGu: parsed.headlineGu || input.headline,
         breakingHeadlineGu: parsed.breakingHeadlineGu || (parsed.headlineGu || input.headline).slice(0, 80),
+        locationGu: parsed.locationGu || fallbackLoc,
         introGu,
         scriptGu,
         closingGu,
@@ -186,7 +244,6 @@ export async function generateGujaratiBroadcastScript(input: GenerateScriptInput
     }
   };
 
-  // 1. Free-first: Try local Ollama if configured or AUTO
   if (cfg.llmProvider === 'OLLAMA' || cfg.llmProvider === 'AUTO') {
     if (cfg.ollamaUrl) {
       try {
@@ -202,14 +259,12 @@ export async function generateGujaratiBroadcastScript(input: GenerateScriptInput
         }
       } catch {
         if (cfg.llmProvider === 'OLLAMA') {
-          // Graceful fallback to factual formatter if Ollama explicitly selected but down
           return buildFactualFallbackScript(input);
         }
       }
     }
   }
 
-  // 2. Try existing Google Gemini service if configured
   if (cfg.llmProvider === 'GEMINI' || cfg.llmProvider === 'AUTO') {
     try {
       const geminiSetting = await prisma.websiteSetting.findUnique({ where: { key: 'gemini_api_key' } });
@@ -229,6 +284,5 @@ export async function generateGujaratiBroadcastScript(input: GenerateScriptInput
     }
   }
 
-  // 3. Deterministic factual broadcast formatter (zero paid dependency)
   return buildFactualFallbackScript(input);
 }

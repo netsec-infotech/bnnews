@@ -2,44 +2,60 @@ import fs from 'fs';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { getFfmpegPath, getFfprobePath } from './providerSettingsService.js';
+import { analyzeVideoMotion } from './lipSyncService.js';
 
 const execFileAsync = promisify(execFile);
 
+export type CheckStatus = 'PASS' | 'REVIEW' | 'FAIL';
+
 export interface QcReport {
   passed: boolean;
+  lipSyncVerificationNote: string;
   fileSizeBytes: number;
   durationSec: number;
   width: number;
   height: number;
+  frameCount: number;
   videoCodec: string;
   audioCodec: string;
   meanVolumeDb: number | null;
+  motionScore: number;
   checks: {
-    videoStream: 'PASS' | 'FAIL';
-    audioStream: 'PASS' | 'FAIL';
-    anchorVideo: 'PASS' | 'FAIL';
-    voiceGeneration: 'PASS' | 'FAIL';
-    lipSync: 'PASS' | 'FAIL';
-    newsVisuals: 'PASS' | 'FAIL';
-    subtitles: 'PASS' | 'FAIL';
-    finalAssembly: 'PASS' | 'FAIL';
+    gujaratiVoice: CheckStatus;
+    voiceAudible: CheckStatus;
+    audioStream: CheckStatus;
+    anchorVideo: CheckStatus;
+    mouthMovement: CheckStatus;
+    lipSync: CheckStatus;
+    newsVisuals: CheckStatus;
+    headlineGraphics: CheckStatus;
+    subtitles: CheckStatus;
+    finalMp4: CheckStatus;
   };
   errors: string[];
 }
 
 /**
- * Mandatory Quality Control before marking any AI news MP4 completed.
- * Verifies video stream, audio stream, non-silent audio, resolution, and file integrity.
+ * Real Quality Control — never falsely marks PASS for silent audio or static images.
  */
 export async function validateFinalBroadcastMp4(
   videoPath: string,
-  opts: { hasVoice: boolean; hasLipSync: boolean; hasVisuals: boolean; hasSubtitles: boolean }
+  opts: {
+    hasVoice: boolean;
+    hasRealTalkingAnchor: boolean;
+    lipMovementStatus: CheckStatus;
+    motionScore: number;
+    hasVisuals: boolean;
+    hasSubtitles: boolean;
+    hasGraphics: boolean;
+  }
 ): Promise<QcReport> {
   const errors: string[] = [];
   let fileSizeBytes = 0;
   let durationSec = 0;
   let width = 0;
   let height = 0;
+  let frameCount = 0;
   let videoCodec = '';
   let audioCodec = '';
   let meanVolumeDb: number | null = null;
@@ -49,7 +65,7 @@ export async function validateFinalBroadcastMp4(
   } else {
     fileSizeBytes = fs.statSync(videoPath).size;
     if (fileSizeBytes < 10000) {
-      errors.push('MP4 ફાઇલ સાઇઝ અમાન્ય છે (ખાલી અથવા અધૂરી ફાઇલ).');
+      errors.push('MP4 ફાઇલ સાઇઝ અમાન્ય છે.');
     }
   }
 
@@ -58,8 +74,8 @@ export async function validateFinalBroadcastMp4(
       const ffprobe = getFfprobePath();
       const { stdout } = await execFileAsync(
         ffprobe,
-        ['-v', 'error', '-show_format', '-show_streams', '-of', 'json', videoPath],
-        { timeout: 15000 }
+        ['-v', 'error', '-count_frames', '-show_format', '-show_streams', '-of', 'json', videoPath],
+        { timeout: 25000 }
       );
       const parsed = JSON.parse(stdout || '{}');
       const streams: any[] = parsed.streams || [];
@@ -72,6 +88,7 @@ export async function validateFinalBroadcastMp4(
         videoCodec = vStream.codec_name || '';
         width = Number(vStream.width || 0);
         height = Number(vStream.height || 0);
+        frameCount = Number(vStream.nb_read_frames || vStream.nb_frames || 0);
       }
 
       if (!aStream) {
@@ -82,14 +99,13 @@ export async function validateFinalBroadcastMp4(
 
       durationSec = Number(parsed.format?.duration || 0);
       if (durationSec <= 1) {
-        errors.push('વિડિયો અવધિ 0 સેકન્ડ છે.');
+        errors.push('વિડિયો અવધિ અમાન્ય છે.');
       }
     } catch (err: any) {
       errors.push(`FFprobe વેલિડેશન નિષ્ફળ: ${err.message}`);
     }
   }
 
-  // Check audio is not silent via volumedetect
   if (errors.length === 0) {
     try {
       const ffmpeg = getFfmpegPath();
@@ -101,38 +117,62 @@ export async function validateFinalBroadcastMp4(
       const match = stderr.match(/mean_volume:\s*([-\d.]+)\s*dB/);
       if (match) {
         meanVolumeDb = parseFloat(match[1]);
-        if (meanVolumeDb < -75) {
-          errors.push(`ઓડિયો સાયલન્ટ છે (mean_volume: ${meanVolumeDb} dB).`);
+        if (meanVolumeDb < -65) {
+          errors.push(`ઓડિયો ખૂબ ધીમો અથવા સાયલન્ટ છે (mean_volume: ${meanVolumeDb} dB).`);
         }
       }
     } catch {
-      // Non-fatal if volumedetect stderr parsing skipped
+      // ignore if volumedetect fails
     }
   }
 
-  const videoOk = Boolean(videoCodec && width > 0 && height > 0 && durationSec > 1);
-  const audioOk = Boolean(audioCodec && (meanVolumeDb === null || meanVolumeDb >= -75));
+  let mouthMovement: CheckStatus = opts.lipMovementStatus;
+  let motionScore = opts.motionScore;
+  if (opts.hasRealTalkingAnchor && mouthMovement === 'REVIEW' && fs.existsSync(videoPath)) {
+    const motion = await analyzeVideoMotion(videoPath);
+    motionScore = motion.meanDiff;
+    mouthMovement = motion.hasMotion ? 'PASS' : 'REVIEW';
+  }
+
+  const videoOk = Boolean(videoCodec && width > 0 && height > 0 && durationSec > 1 && frameCount > 10);
+  const audioOk = Boolean(audioCodec && (meanVolumeDb === null || meanVolumeDb >= -65));
+
+  if (!opts.hasRealTalkingAnchor) {
+    errors.push('વાસ્તવિક ટૉકિંગ-એન્કર વિડિયો જનરેટ થયો નથી.');
+  }
 
   const checks: QcReport['checks'] = {
-    videoStream: videoOk ? 'PASS' : 'FAIL',
-    audioStream: audioOk ? 'PASS' : 'FAIL',
-    anchorVideo: videoOk && opts.hasLipSync ? 'PASS' : 'FAIL',
-    voiceGeneration: opts.hasVoice && audioOk ? 'PASS' : 'FAIL',
-    lipSync: opts.hasLipSync ? 'PASS' : 'FAIL',
+    gujaratiVoice: opts.hasVoice ? 'PASS' : 'FAIL',
+    voiceAudible: audioOk ? 'PASS' : 'FAIL',
+    audioStream: audioCodec ? 'PASS' : 'FAIL',
+    anchorVideo: opts.hasRealTalkingAnchor && videoOk ? 'PASS' : 'FAIL',
+    mouthMovement,
+    lipSync: opts.hasRealTalkingAnchor ? (mouthMovement === 'PASS' ? 'PASS' : 'REVIEW') : 'FAIL',
     newsVisuals: opts.hasVisuals ? 'PASS' : 'FAIL',
+    headlineGraphics: opts.hasGraphics ? 'PASS' : 'FAIL',
     subtitles: opts.hasSubtitles ? 'PASS' : 'FAIL',
-    finalAssembly: errors.length === 0 && videoOk && audioOk ? 'PASS' : 'FAIL',
+    finalMp4: errors.length === 0 && videoOk && audioOk && opts.hasRealTalkingAnchor ? 'PASS' : 'FAIL',
   };
 
+  const lipSyncVerificationNote =
+    checks.lipSync === 'PASS'
+      ? `Lip-sync verified (motionScore=${motionScore})`
+      : checks.lipSync === 'REVIEW'
+        ? 'Lip-sync verification: NEEDS MANUAL REVIEW'
+        : 'Lip-sync verification: FAILED (Real talking-head model required)';
+
   return {
-    passed: errors.length === 0 && checks.finalAssembly === 'PASS',
+    passed: errors.length === 0 && checks.finalMp4 === 'PASS' && checks.anchorVideo === 'PASS',
+    lipSyncVerificationNote,
     fileSizeBytes,
     durationSec: Number(durationSec.toFixed(2)),
     width,
     height,
+    frameCount,
     videoCodec,
     audioCodec,
     meanVolumeDb,
+    motionScore,
     checks,
     errors,
   };

@@ -9,6 +9,7 @@ const anchorSeedService_js_1 = require("./anchorSeedService.js");
 const ttsProviderService_js_1 = require("./ttsProviderService.js");
 const subtitleService_js_1 = require("./subtitleService.js");
 const videoRenderService_js_1 = require("./videoRenderService.js");
+const aiNewsWriterService_js_1 = require("./aiNewsWriterService.js");
 const cancelledJobIds = new Set();
 async function enqueueVideoRenderJob(projectId, step = 'FULL_PIPELINE') {
     const job = await prisma_js_1.prisma.aiVideoJob.create({
@@ -135,15 +136,16 @@ async function processVideoJob(jobId, projectId, step) {
         const anchorImg = project.anchor?.avatarUrl ||
             (project.anchorMode === 'DHRUV' ? '/uploads/anchors/dhruv.jpg' : '/uploads/anchors/anaya.jpg');
         const subStyle = project.subtitleStyle || {};
+        const locationGu = (0, aiNewsWriterService_js_1.extractLocationGu)(`${project.headlineGu} ${project.scriptGu || ''}`);
         const render = await (0, videoRenderService_js_1.renderAiNewsVideo)({
             projectId,
             headlineGu: project.headlineGu,
             breakingHeadlineGu: project.breakingHeadlineGu,
+            locationGu,
             anchorImageUrl: anchorImg,
             audioUrl,
             subtitleSrtUrl: srtUrl,
             articleImageUrl,
-            storyboard: project.storyboardJson || [],
             format: project.format,
             durationSec,
             burnInSubtitles: subStyle.burnIn !== false,
@@ -151,6 +153,12 @@ async function processVideoJob(jobId, projectId, step) {
         });
         if (!render.success) {
             await appendLog(projectId, 'STEP 11 — QUALITY CHECK', 'ERR', render.message);
+            if (render.qcReport) {
+                await prisma_js_1.prisma.aiVideoProject.update({
+                    where: { id: projectId },
+                    data: { qcReportJson: render.qcReport },
+                });
+            }
             throw new Error(render.message);
         }
         await appendLog(projectId, 'STEP 11 — QUALITY CHECK', 'OK', render.message);
