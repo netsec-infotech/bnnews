@@ -8,6 +8,7 @@ exports.buildVeoAnchorPrompt = buildVeoAnchorPrompt;
 exports.buildVeoNewsFootagePrompt = buildVeoNewsFootagePrompt;
 exports.buildVeoIntroPrompt = buildVeoIntroPrompt;
 exports.validateGoogleVideoConnection = validateGoogleVideoConnection;
+exports.getGoogleVideoDiagnostics = getGoogleVideoDiagnostics;
 exports.generateGoogleVeoClip = generateGoogleVeoClip;
 const fs_1 = __importDefault(require("fs"));
 const path_1 = __importDefault(require("path"));
@@ -15,20 +16,21 @@ const child_process_1 = require("child_process");
 const util_1 = require("util");
 const axios_1 = __importDefault(require("axios"));
 const providerSettingsService_js_1 = require("./providerSettingsService.js");
+const googleVideoQueueService_js_1 = require("./googleVideoQueueService.js");
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const ffprobeStatic = require('ffprobe-static');
 const execFileAsync = (0, util_1.promisify)(child_process_1.execFile);
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 const VERTEX_VEO_CANDIDATES = [
     {
-        id: 'veo-3.1-generate-001',
-        name: 'Veo 3.1 Standard',
+        id: 'veo-3.1-fast-generate-001',
+        name: 'Veo 3.1 Fast',
         apiMethod: 'predictLongRunning',
         capabilities: ['text_to_video', 'image_to_video', 'audio_generation'],
     },
     {
-        id: 'veo-3.1-fast-generate-001',
-        name: 'Veo 3.1 Fast',
+        id: 'veo-3.1-generate-001',
+        name: 'Veo 3.1 Standard',
         apiMethod: 'predictLongRunning',
         capabilities: ['text_to_video', 'image_to_video', 'audio_generation'],
     },
@@ -39,43 +41,141 @@ const VERTEX_VEO_CANDIDATES = [
         capabilities: ['text_to_video', 'image_to_video'],
     },
 ];
-function inferPossibleCauses(statusCode, errorCode, apiType) {
-    const code = String(errorCode || statusCode).toUpperCase();
-    if (code.includes('RESOURCE_EXHAUSTED') || code.includes('429')) {
-        return [
-            'Google AI Studio / Cloud API quota exhausted or free-tier video limit reached',
-            'Project billing may need to be upgraded to Pay-as-you-go for video generation',
-            'Too many concurrent video generation requests — wait and retry',
-        ];
+function classifyGoogleError(params) {
+    const status = params.httpStatus || 0;
+    const code = String(params.rawCode || '').toUpperCase();
+    const msg = String(params.rawMessage || '');
+    const lower = msg.toLowerCase();
+    const retryHeader = params.headers?.['retry-after'];
+    const retryAfterSec = retryHeader && !Number.isNaN(Number(retryHeader)) ? Number(retryHeader) : undefined;
+    // Extract QuotaFailure details if present in Google RPC details
+    let quotaMetric;
+    let quotaLimit;
+    if (Array.isArray(params.errorDetails)) {
+        for (const d of params.errorDetails) {
+            if (Array.isArray(d?.violations)) {
+                const v = d.violations[0];
+                if (v?.quotaMetric)
+                    quotaMetric = v.quotaMetric;
+                if (v?.quotaValue)
+                    quotaLimit = String(v.quotaValue);
+            }
+        }
     }
-    if (code.includes('403') || code.includes('PERMISSION_DENIED')) {
-        return apiType === 'VERTEX_AI'
-            ? [
-                'Vertex AI API (aiplatform.googleapis.com) is disabled on the project',
-                'IAM permission (roles/aiplatform.user) is missing on the OAuth token / service account',
-                'Model access is not enabled in Vertex AI Model Garden',
-                'Google Cloud project billing is not configured',
-                'Selected region does not support this Veo model',
-            ]
-            : [
-                'API key lacks permission or billing is not enabled on the Google AI project',
-                'Video generation is restricted in your current region or project tier',
-            ];
+    const limitMatch = msg.match(/limit:\s*([^)]+)/i);
+    if (limitMatch && !quotaLimit) {
+        quotaLimit = limitMatch[1].trim();
     }
-    if (code.includes('401') || code.includes('UNAUTHENTICATED')) {
-        return [
-            apiType === 'VERTEX_AI'
-                ? 'Vertex AI OAuth2 Access Token is expired or invalid (generate fresh token via gcloud auth print-access-token)'
-                : 'Google Gemini API Key is invalid or revoked',
-        ];
+    if (lower.includes('free tier') && !quotaMetric) {
+        quotaMetric = 'Free Tier Video Input Tokens/Min';
     }
-    if (code.includes('404') || code.includes('NOT_FOUND')) {
-        return [
-            'Selected model ID is deprecated or not available in this API / region',
-            'Click "Discover Models" / "Test Google Video AI" to detect live available models',
-        ];
+    // 1. Free-tier / 0-limit / hard quota exhaustion -> DO NOT RETRY
+    if (lower.includes('limit: 0') ||
+        lower.includes('free tier') ||
+        lower.includes('quota exceeded') ||
+        (retryAfterSec !== undefined && retryAfterSec > 300)) {
+        return {
+            errorCategory: 'QUOTA_EXCEEDED',
+            providerCode: code || 'RESOURCE_EXHAUSTED',
+            errorMessage: msg || 'Google AI video quota exhausted.',
+            quotaMetric: quotaMetric || 'Video Generation Quota',
+            quotaLimit: quotaLimit || '0 / Exhausted',
+            retryAfterSec,
+            recommendedAction: params.apiType === 'VERTEX_AI'
+                ? 'Increase Vertex AI Veo quota in Google Cloud Console (IAM & Admin -> Quotas) or verify billing.'
+                : 'Upgrade your Google AI Studio API key to a Pay-as-you-go billing tier at https://ai.dev/rate-limit, or switch to Vertex AI with a billed GCP project.',
+            possibleCauses: [
+                `Google API returned HTTP ${status || 429} (${code || 'RESOURCE_EXHAUSTED'})`,
+                quotaLimit ? `Quota limit reported: ${quotaLimit}` : 'Free-tier video quota is 0 or exhausted',
+                retryAfterSec ? `Provider Retry-After: ${retryAfterSec}s (~${Math.round(retryAfterSec / 3600)}h)` : 'Billing tier upgrade required',
+            ],
+            shouldRetry: false,
+            shouldFallback: false,
+        };
     }
-    return ['Check Google AI Studio / Cloud Console logs, billing, and model availability'];
+    // 2. Billing / Permission / Auth
+    if (status === 401 || status === 403 || code.includes('PERMISSION_DENIED') || code.includes('UNAUTHENTICATED')) {
+        return {
+            errorCategory: 'BILLING_REQUIRED',
+            providerCode: code || `HTTP_${status}`,
+            errorMessage: msg || `Permission / Billing check failed (HTTP ${status}).`,
+            recommendedAction: params.apiType === 'VERTEX_AI'
+                ? 'Verify Vertex AI API is enabled, billing is active, and OAuth2 token has roles/aiplatform.user.'
+                : 'Verify your Gemini API key is valid and billing is enabled.',
+            possibleCauses: [
+                'Billing not active or IAM permission missing',
+                params.apiType === 'VERTEX_AI' ? 'Vertex AI OAuth2 token expired or invalid' : 'Gemini API key restricted or revoked',
+            ],
+            shouldRetry: false,
+            shouldFallback: false,
+        };
+    }
+    // 3. Model limitation / not found / deprecated -> try fallback model
+    if (status === 404 ||
+        status === 400 ||
+        code.includes('NOT_FOUND') ||
+        code.includes('INVALID_ARGUMENT') ||
+        lower.includes('not found') ||
+        lower.includes('deprecated') ||
+        lower.includes('not supported')) {
+        return {
+            errorCategory: 'MODEL_LIMITATION',
+            providerCode: code || `HTTP_${status}`,
+            errorMessage: msg || `Model ${params.model} is not supported for this request.`,
+            recommendedAction: `Switch to a discovered supported model (e.g. gemini-omni-1.2-flash on Gemini API or veo-3.1-fast-generate-001 on Vertex AI).`,
+            possibleCauses: [
+                `Model "${params.model}" unavailable or unsupported for this API method`,
+                'Request parameter outside model limits',
+            ],
+            shouldRetry: false,
+            shouldFallback: true,
+        };
+    }
+    // 4. Concurrency limit
+    if (lower.includes('concurrent') || (status === 429 && retryAfterSec !== undefined && retryAfterSec <= 60)) {
+        return {
+            errorCategory: 'CONCURRENCY_LIMIT',
+            providerCode: code || 'CONCURRENCY_LIMIT',
+            errorMessage: msg || 'Too many concurrent video generation requests.',
+            retryAfterSec: retryAfterSec || 15,
+            recommendedAction: 'Request queued — BN News Video Queue limits concurrent jobs to 1.',
+            possibleCauses: ['Concurrent generation limit reached on Google project'],
+            shouldRetry: true,
+            shouldFallback: false,
+        };
+    }
+    // 5. Temporary capacity / 5xx / generic RESOURCE_EXHAUSTED
+    if (status >= 500 ||
+        code.includes('UNAVAILABLE') ||
+        code.includes('RESOURCE_EXHAUSTED') ||
+        lower.includes('capacity') ||
+        lower.includes('problem processing your request')) {
+        return {
+            errorCategory: 'TEMPORARY_CAPACITY',
+            providerCode: code || 'RESOURCE_EXHAUSTED',
+            errorMessage: msg || 'Google video provider temporarily unable to process request.',
+            quotaMetric: quotaMetric || 'Model Capacity / Tier Limit',
+            quotaLimit,
+            retryAfterSec: retryAfterSec || 10,
+            recommendedAction: 'Retry with backoff. If RESOURCE_EXHAUSTED persists immediately on every request, your Google AI Studio key is likely on Free Tier (upgrade billing at https://ai.dev/rate-limit).',
+            possibleCauses: [
+                'Temporary Google model capacity saturation OR Free Tier video quota restriction',
+                'Wait 10–30s and retry, or check billing tier in Google AI Studio',
+            ],
+            shouldRetry: true,
+            shouldFallback: true,
+        };
+    }
+    return {
+        errorCategory: 'UNKNOWN',
+        providerCode: code || `HTTP_${status || 'ERR'}`,
+        errorMessage: msg || 'Unknown Google Video AI error.',
+        retryAfterSec,
+        recommendedAction: 'Inspect Google Video AI Diagnostics panel and server logs.',
+        possibleCauses: ['Unexpected response from Google API'],
+        shouldRetry: false,
+        shouldFallback: false,
+    };
 }
 async function verifyGeneratedMp4(filePath) {
     if (!fs_1.default.existsSync(filePath)) {
@@ -113,38 +213,32 @@ async function verifyGeneratedMp4(filePath) {
     }
 }
 /**
- * Structured Prompt Builders (Anchor vs News Footage vs Intro)
+ * Concise, cost-optimized segment prompt builders (no bloated article dumps)
  */
 function buildVeoAnchorPrompt(anchorGender, scriptExcerpt) {
     const presenter = anchorGender === 'MALE'
-        ? 'A professional Indian male Gujarati television news presenter (Dhruv) in a tailored dark navy suit and burgundy tie'
-        : 'A professional Indian female Gujarati television news presenter (Anaya) in a tailored navy blue blazer and crisp white blouse';
-    return `${presenter} sitting at a modern glass newsroom desk in a blue BN News television studio.
-Looking directly into the camera, delivering Gujarati news with a confident, calm, natural news-anchor presentation style.
-Natural facial expressions, subtle head movement, natural blinking, professional posture, realistic mouth movement while speaking.
-Medium camera shot, crisp studio broadcast lighting, photorealistic television broadcast quality.
-Context: ${scriptExcerpt.slice(0, 180)}`;
+        ? 'Professional Indian male Gujarati TV news anchor (Dhruv) in dark navy suit'
+        : 'Professional Indian female Gujarati TV news anchor (Anaya) in navy blazer';
+    return `${presenter} at a modern blue BN News studio desk, speaking calmly to camera with natural lip movement, blinking, broadcast lighting, 16:9. Context: ${scriptExcerpt.slice(0, 120)}`;
 }
 function buildVeoNewsFootagePrompt(headlineGu, categoryName, contentSnippet) {
-    return `Realistic television news B-roll footage illustrating: ${headlineGu}.
-Category: ${categoryName}. Context: ${contentSnippet.slice(0, 200)}.
-Cinematic broadcast documentary camera movement, realistic environment, natural daylight or city lighting, high-definition newsroom footage.
-Do not show any news anchor, do not add any on-screen text, no watermarks, no split screens.`;
+    return `Realistic TV news B-roll footage: ${headlineGu}. Category: ${categoryName}. ${contentSnippet.slice(0, 120)}. Cinematic camera motion, broadcast lighting, no text, no watermarks.`;
 }
 function buildVeoIntroPrompt() {
-    return `Modern blue and red television newsroom opening broadcast animation, sleek architectural glass studio, subtle camera push-in, clean professional lighting, dynamic broadcast atmosphere, no text.`;
+    return `Modern blue and red television newsroom opening broadcast animation, sleek glass studio, subtle camera push-in, professional lighting, no text.`;
 }
-exports.VEO_NEGATIVE_PROMPT = 'exaggerated gestures, artificial animation, slideshow, static photo appearance, distorted face, extra limbs, embedded text, watermarks, blurry, low resolution';
+exports.VEO_NEGATIVE_PROMPT = 'slideshow, static photo, distorted face, embedded text, watermarks, blurry, low resolution';
 /**
  * Model Auto-Detection & Credential Validation.
- * Never hardcodes fake model availability — queries the real provider API.
+ * Migrates away from deprecated preview models when stable models exist.
  */
 async function validateGoogleVideoConnection() {
     const cfg = await (0, providerSettingsService_js_1.getProviderConfig)();
     const apiType = cfg.googleApiType || 'GEMINI_API';
-    const defaultModel = apiType === 'VERTEX_AI' ? 'veo-3.1-generate-001' : 'gemini-omni-1.2-flash';
+    const defaultModel = apiType === 'VERTEX_AI' ? 'veo-3.1-fast-generate-001' : 'gemini-omni-1.2-flash';
     const selectedModel = cfg.googleVideoModel || defaultModel;
     if (apiType === 'VERTEX_AI') {
+        const region = cfg.googleRegion || 'us-central1';
         if (!cfg.googleProjectId || !cfg.googleVertexToken) {
             return {
                 connected: false,
@@ -152,22 +246,22 @@ async function validateGoogleVideoConnection() {
                 connectionStatus: 'disconnected',
                 videoGenerationAvailable: false,
                 apiType,
+                projectId: cfg.googleProjectId || 'NOT_CONFIGURED',
+                region,
                 selectedModel,
                 modelAvailable: false,
                 availableModels: [],
                 availableVideoModels: [],
-                nativeAudioSupported: selectedModel.includes('veo-3'),
+                nativeAudioSupported: true,
                 referenceImageSupported: true,
                 supportedDurations: [4, 6, 8],
                 quotaStatus: 'UNKNOWN',
+                billingStatus: 'UNKNOWN',
                 errorCode: 'VERTEX_CONFIG_MISSING',
                 errorMessage: 'Vertex AI માટે Google Cloud Project ID અને OAuth2 Access Token આવશ્યક છે.',
-                possibleCauses: [
-                    'Enter your Google Cloud Project ID and OAuth2 Access Token in Provider Settings',
-                ],
+                possibleCauses: ['Configure Google Cloud Project ID and OAuth2 Access Token in Provider Settings'],
             };
         }
-        const region = cfg.googleRegion || 'us-central1';
         const candidates = Array.from(new Set([selectedModel, ...VERTEX_VEO_CANDIDATES.map((m) => m.id)].filter(Boolean)));
         const availableModels = [];
         let lastHttpErr = null;
@@ -210,6 +304,8 @@ async function validateGoogleVideoConnection() {
             connectionStatus: connected ? 'connected' : 'error',
             videoGenerationAvailable: connected,
             apiType,
+            projectId: cfg.googleProjectId,
+            region,
             selectedModel,
             modelAvailable,
             availableModels,
@@ -217,15 +313,16 @@ async function validateGoogleVideoConnection() {
             nativeAudioSupported: true,
             referenceImageSupported: true,
             supportedDurations: [4, 6, 8],
-            quotaStatus: lastHttpErr?.status === 429 ? 'LIMIT_REACHED' : connected ? 'AVAILABLE' : 'UNKNOWN',
+            quotaStatus: lastHttpErr?.status === 429 ? 'EXHAUSTED' : connected ? 'AVAILABLE' : 'UNKNOWN',
+            billingStatus: lastHttpErr?.status === 403 ? 'NOT_ACTIVE' : connected ? 'ACTIVE' : 'UNKNOWN',
             ...(connected && modelAvailable
                 ? {}
                 : {
                     errorCode: lastHttpErr ? `VERTEX_HTTP_${lastHttpErr.status}` : 'VERTEX_NO_MODELS',
                     errorMessage: connected
-                        ? `Vertex AI connected, પરંતુ "${selectedModel}" ઉપલબ્ધ નથી. ઉપલબ્ધ મોડેલ્સ: ${availableIds.join(', ')}`
+                        ? `Vertex AI connected, પરંતુ "${selectedModel}" ઉપલબ્ધ નથી. ઉપલબ્ધ: ${availableIds.join(', ')}`
                         : lastHttpErr?.message || 'Vertex AI પર કોઈ Veo મોડેલ ઉપલબ્ધ નથી.',
-                    possibleCauses: inferPossibleCauses(lastHttpErr?.status || 404, `VERTEX_${lastHttpErr?.status || 404}`, 'VERTEX_AI'),
+                    possibleCauses: [lastHttpErr?.message || 'Check Vertex AI API, IAM permissions, and billing'],
                 }),
         };
     }
@@ -237,6 +334,8 @@ async function validateGoogleVideoConnection() {
             connectionStatus: 'disconnected',
             videoGenerationAvailable: false,
             apiType,
+            projectId: cfg.googleProjectId || 'AI_STUDIO_KEY',
+            region: 'GLOBAL',
             selectedModel,
             modelAvailable: false,
             availableModels: [],
@@ -245,6 +344,7 @@ async function validateGoogleVideoConnection() {
             referenceImageSupported: false,
             supportedDurations: [4, 6, 8],
             quotaStatus: 'UNKNOWN',
+            billingStatus: 'UNKNOWN',
             errorCode: 'MISSING_API_KEY',
             errorMessage: 'Google API Key રૂપરેખાંકિત નથી. કૃપા કરીને Provider Settings માં Google API Key દાખલ કરો.',
             possibleCauses: ['Enter your Gemini API Key in Provider Settings and click Save'],
@@ -264,6 +364,8 @@ async function validateGoogleVideoConnection() {
                 connectionStatus: 'error',
                 videoGenerationAvailable: false,
                 apiType,
+                projectId: cfg.googleProjectId || 'AI_STUDIO_KEY',
+                region: 'GLOBAL',
                 selectedModel,
                 modelAvailable: false,
                 availableModels: [],
@@ -271,10 +373,11 @@ async function validateGoogleVideoConnection() {
                 nativeAudioSupported: false,
                 referenceImageSupported: false,
                 supportedDurations: [4, 6, 8],
-                quotaStatus: res.status === 429 ? 'LIMIT_REACHED' : 'UNKNOWN',
+                quotaStatus: res.status === 429 ? 'EXHAUSTED' : 'UNKNOWN',
+                billingStatus: res.status === 403 ? 'NOT_ACTIVE' : 'UNKNOWN',
                 errorCode: `GEMINI_HTTP_${res.status}`,
                 errorMessage: apiMsg,
-                possibleCauses: inferPossibleCauses(res.status, `HTTP_${res.status}`, 'GEMINI_API'),
+                possibleCauses: [apiMsg],
             };
         }
         const rawModels = res.data?.models || [];
@@ -283,12 +386,14 @@ async function validateGoogleVideoConnection() {
             const id = String(m.name || '').replace(/^models\//, '');
             const lower = id.toLowerCase();
             const methods = Array.isArray(m.supportedGenerationMethods) ? m.supportedGenerationMethods : [];
+            const isPreview = lower.includes('preview');
             if (lower.startsWith('gemini-omni')) {
                 availableModels.push({
                     id,
                     name: m.displayName || id,
                     apiMethod: 'interactions',
                     capabilities: ['text_to_video', 'image_to_video', 'audio_generation'],
+                    isPreview,
                 });
             }
             else if (lower.includes('veo') && methods.includes('predictLongRunning')) {
@@ -299,18 +404,29 @@ async function validateGoogleVideoConnection() {
                     capabilities: lower.includes('veo-3')
                         ? ['text_to_video', 'image_to_video', 'audio_generation']
                         : ['text_to_video', 'image_to_video'],
+                    isPreview,
                 });
             }
         }
+        // Sort stable models first (e.g. gemini-omni-1.2-flash before 1.1 and before preview)
+        availableModels.sort((a, b) => {
+            if (!!a.isPreview !== !!b.isPreview)
+                return a.isPreview ? 1 : -1;
+            return b.id.localeCompare(a.id);
+        });
         const availableIds = availableModels.map((m) => m.id);
         const modelAvailable = availableIds.includes(selectedModel);
         const videoGenerationAvailable = availableModels.length > 0;
+        const lastReq = googleVideoQueueService_js_1.googleVideoQueue.lastRequest;
+        const lastExhausted = lastReq.status === 'FAILED' && lastReq.errorCategory === 'QUOTA_EXCEEDED';
         return {
             connected: videoGenerationAvailable && modelAvailable,
             provider: 'google',
             connectionStatus: videoGenerationAvailable ? 'connected' : 'error',
             videoGenerationAvailable,
             apiType,
+            projectId: cfg.googleProjectId || 'AI_STUDIO_KEY',
+            region: 'GLOBAL',
             selectedModel,
             modelAvailable,
             availableModels,
@@ -318,17 +434,18 @@ async function validateGoogleVideoConnection() {
             nativeAudioSupported: true,
             referenceImageSupported: true,
             supportedDurations: [4, 6, 8],
-            quotaStatus: 'AVAILABLE',
+            quotaStatus: lastExhausted ? 'EXHAUSTED' : 'AVAILABLE',
+            billingStatus: lastExhausted && lastReq.quotaLimit?.includes('0') ? 'NOT_ACTIVE' : 'UNKNOWN',
             ...(modelAvailable
                 ? {}
                 : {
                     errorCode: videoGenerationAvailable ? 'MODEL_NOT_AVAILABLE' : 'NO_VIDEO_MODELS_ON_KEY',
                     errorMessage: videoGenerationAvailable
-                        ? `API Key માન્ય છે, પરંતુ પસંદ કરેલ મોડેલ "${selectedModel}" આ કી પર ઉપલબ્ધ નથી. ઉપલબ્ધ મોડેલ્સ: ${availableIds.join(', ')}`
-                        : 'API Key માન્ય છે, પરંતુ આ Gemini API Key પર કોઈ વિડિયો જનરેશન મોડેલ ઉપલબ્ધ નથી.',
+                        ? `પસંદ કરેલ મોડેલ "${selectedModel}" ઉપલબ્ધ નથી. ઉપલબ્ધ: ${availableIds.join(', ')}`
+                        : 'આ Gemini API Key પર કોઈ વિડિયો જનરેશન મોડેલ ઉપલબ્ધ નથી.',
                     possibleCauses: videoGenerationAvailable
-                        ? [`Select an available model such as "${availableIds[0]}" in Provider Settings`]
-                        : ['Enable Gemini Omni or Vertex AI Veo access on your Google Cloud / AI Studio project'],
+                        ? [`Select "${availableIds[0]}" in Provider Settings`]
+                        : ['Enable Gemini Omni or Vertex AI Veo access'],
                 }),
         };
     }
@@ -339,6 +456,8 @@ async function validateGoogleVideoConnection() {
             connectionStatus: 'error',
             videoGenerationAvailable: false,
             apiType,
+            projectId: cfg.googleProjectId || 'AI_STUDIO_KEY',
+            region: 'GLOBAL',
             selectedModel,
             modelAvailable: false,
             availableModels: [],
@@ -347,27 +466,38 @@ async function validateGoogleVideoConnection() {
             referenceImageSupported: false,
             supportedDurations: [4, 6, 8],
             quotaStatus: 'UNKNOWN',
+            billingStatus: 'UNKNOWN',
             errorCode: err.code || 'NETWORK_ERROR',
             errorMessage: err.message,
             possibleCauses: ['Check server internet connectivity to generativelanguage.googleapis.com'],
         };
     }
 }
+async function getGoogleVideoDiagnostics() {
+    const validation = await validateGoogleVideoConnection();
+    const queueStatus = googleVideoQueueService_js_1.googleVideoQueue.getStatus();
+    return {
+        ...validation,
+        ...queueStatus,
+        videoGenerationStatus: validation.videoGenerationAvailable && validation.quotaStatus !== 'EXHAUSTED'
+            ? 'AVAILABLE'
+            : 'TEMPORARILY_UNAVAILABLE',
+    };
+}
 /**
- * Option B1: Gemini Omni Video Generation via Interactions API
- * POST /v1beta/interactions -> GET /v1beta/interactions/{id}
+ * Gemini Omni Video Generation via Interactions API
  */
 async function generateViaGeminiInteractions(model, apiKey, input) {
+    const apiEndpoint = `${GEMINI_BASE}/interactions`;
     let interactionInput = input.prompt;
     if (input.referenceImagePath && fs_1.default.existsSync(input.referenceImagePath)) {
         const ext = path_1.default.extname(input.referenceImagePath).toLowerCase();
-        const mimeType = ext === '.png' ? 'image/png' : 'image/jpeg';
         interactionInput = [
             { type: 'text', text: input.prompt },
             {
                 type: 'image',
                 data: fs_1.default.readFileSync(input.referenceImagePath).toString('base64'),
-                mime_type: mimeType,
+                mime_type: ext === '.png' ? 'image/png' : 'image/jpeg',
             },
         ];
     }
@@ -384,28 +514,39 @@ async function generateViaGeminiInteractions(model, apiKey, input) {
     };
     let interactionId = '';
     try {
-        const startRes = await axios_1.default.post(`${GEMINI_BASE}/interactions`, payload, {
-            headers: {
-                'x-goog-api-key': apiKey,
-                'Content-Type': 'application/json',
-            },
+        const startRes = await axios_1.default.post(apiEndpoint, payload, {
+            headers: { 'x-goog-api-key': apiKey, 'Content-Type': 'application/json' },
             timeout: 30000,
             validateStatus: () => true,
         });
         if (startRes.status >= 400) {
             const apiErr = startRes.data?.error;
-            const errCode = String(apiErr?.status || apiErr?.code || `HTTP_${startRes.status}`);
+            const classified = classifyGoogleError({
+                httpStatus: startRes.status,
+                rawCode: apiErr?.code || apiErr?.status,
+                rawMessage: apiErr?.message || `HTTP ${startRes.status}`,
+                headers: startRes.headers,
+                errorDetails: apiErr?.details,
+                apiType: 'GEMINI_API',
+                model,
+            });
             return {
                 success: false,
                 provider: 'google',
                 apiType: 'GEMINI_API',
                 apiMethod: 'interactions',
                 model,
-                errorCode: errCode,
-                errorMessage: apiErr?.message || `Gemini Interactions API error HTTP ${startRes.status}`,
-                possibleCauses: inferPossibleCauses(startRes.status, errCode, 'GEMINI_API'),
+                httpStatus: startRes.status,
+                errorCode: classified.providerCode,
+                errorCategory: classified.errorCategory,
+                errorMessage: classified.errorMessage,
+                quotaMetric: classified.quotaMetric,
+                quotaLimit: classified.quotaLimit,
+                retryAfterSec: classified.retryAfterSec,
+                recommendedAction: classified.recommendedAction,
+                possibleCauses: classified.possibleCauses,
                 stage: 'video_generation',
-                retryable: startRes.status === 429 || startRes.status >= 500,
+                retryable: classified.shouldRetry,
             };
         }
         interactionId = startRes.data?.id || '';
@@ -417,14 +558,13 @@ async function generateViaGeminiInteractions(model, apiKey, input) {
                 apiMethod: 'interactions',
                 model,
                 errorCode: 'MISSING_INTERACTION_ID',
-                errorMessage: 'Gemini Interactions API એ interaction ID પરત કર્યો નથી.',
+                errorCategory: 'UNKNOWN',
+                errorMessage: 'Gemini Interactions API did not return an interaction ID.',
                 stage: 'video_generation',
                 retryable: true,
             };
         }
-        // Poll interaction status (up to 4 minutes)
-        const maxPolls = 48;
-        for (let i = 0; i < maxPolls; i++) {
+        for (let i = 0; i < 48; i++) {
             await new Promise((r) => setTimeout(r, 5000));
             const pollRes = await axios_1.default.get(`${GEMINI_BASE}/interactions/${encodeURIComponent(interactionId)}`, {
                 headers: { 'x-goog-api-key': apiKey },
@@ -432,6 +572,16 @@ async function generateViaGeminiInteractions(model, apiKey, input) {
                 validateStatus: () => true,
             });
             if (pollRes.status >= 400) {
+                const apiErr = pollRes.data?.error;
+                const classified = classifyGoogleError({
+                    httpStatus: pollRes.status,
+                    rawCode: apiErr?.code || apiErr?.status,
+                    rawMessage: apiErr?.message || `Polling failed (${pollRes.status})`,
+                    headers: pollRes.headers,
+                    errorDetails: apiErr?.details,
+                    apiType: 'GEMINI_API',
+                    model,
+                });
                 return {
                     success: false,
                     provider: 'google',
@@ -439,17 +589,31 @@ async function generateViaGeminiInteractions(model, apiKey, input) {
                     apiMethod: 'interactions',
                     model,
                     operationId: interactionId,
-                    errorCode: `POLL_HTTP_${pollRes.status}`,
-                    errorMessage: pollRes.data?.error?.message || `Interaction polling failed (${pollRes.status})`,
-                    possibleCauses: inferPossibleCauses(pollRes.status, `POLL_HTTP_${pollRes.status}`, 'GEMINI_API'),
+                    httpStatus: pollRes.status,
+                    errorCode: classified.providerCode,
+                    errorCategory: classified.errorCategory,
+                    errorMessage: classified.errorMessage,
+                    quotaMetric: classified.quotaMetric,
+                    quotaLimit: classified.quotaLimit,
+                    retryAfterSec: classified.retryAfterSec,
+                    recommendedAction: classified.recommendedAction,
+                    possibleCauses: classified.possibleCauses,
                     stage: 'video_generation',
-                    retryable: true,
+                    retryable: classified.shouldRetry,
                 };
             }
             const data = pollRes.data || {};
             if (data.status === 'failed' || data.error || (Array.isArray(data.errors) && data.errors.length > 0)) {
                 const firstErr = Array.isArray(data.errors) ? data.errors[0] : data.error;
-                const errCode = String(firstErr?.code || 'INTERACTION_FAILED');
+                const classified = classifyGoogleError({
+                    httpStatus: 429,
+                    rawCode: firstErr?.code || 'RESOURCE_EXHAUSTED',
+                    rawMessage: firstErr?.message || 'Gemini Omni interaction failed.',
+                    headers: pollRes.headers,
+                    errorDetails: firstErr?.details,
+                    apiType: 'GEMINI_API',
+                    model,
+                });
                 return {
                     success: false,
                     provider: 'google',
@@ -457,15 +621,20 @@ async function generateViaGeminiInteractions(model, apiKey, input) {
                     apiMethod: 'interactions',
                     model,
                     operationId: interactionId,
-                    errorCode: errCode,
-                    errorMessage: firstErr?.message || 'Gemini Omni video generation failed.',
-                    possibleCauses: inferPossibleCauses(0, errCode, 'GEMINI_API'),
+                    httpStatus: pollRes.status,
+                    errorCode: classified.providerCode,
+                    errorCategory: classified.errorCategory,
+                    errorMessage: classified.errorMessage,
+                    quotaMetric: classified.quotaMetric,
+                    quotaLimit: classified.quotaLimit,
+                    retryAfterSec: classified.retryAfterSec,
+                    recommendedAction: classified.recommendedAction,
+                    possibleCauses: classified.possibleCauses,
                     stage: 'video_generation',
-                    retryable: errCode === 'RESOURCE_EXHAUSTED',
+                    retryable: classified.shouldRetry,
                 };
             }
             if (data.status === 'completed') {
-                // Extract video URI or base64 data from steps/outputs/output_video
                 let videoUri;
                 let b64;
                 const steps = Array.isArray(data.steps) ? data.steps : [];
@@ -506,7 +675,8 @@ async function generateViaGeminiInteractions(model, apiKey, input) {
                         model,
                         operationId: interactionId,
                         errorCode: 'NO_VIDEO_IN_RESPONSE',
-                        errorMessage: 'Gemini Interaction પૂર્ણ થયું પરંતુ વિડિયો URI અથવા ડેટા મળ્યો નથી.',
+                        errorCategory: 'UNKNOWN',
+                        errorMessage: 'Gemini Interaction completed without video URI or data.',
                         stage: 'video_generation',
                         retryable: false,
                     };
@@ -521,6 +691,7 @@ async function generateViaGeminiInteractions(model, apiKey, input) {
                         model,
                         operationId: interactionId,
                         errorCode: 'INVALID_MP4_OUTPUT',
+                        errorCategory: 'UNKNOWN',
                         errorMessage: check.error || 'Generated file is not a valid playable MP4.',
                         stage: 'video_generation',
                         retryable: false,
@@ -549,7 +720,8 @@ async function generateViaGeminiInteractions(model, apiKey, input) {
             model,
             operationId: interactionId,
             errorCode: 'OPERATION_TIMEOUT',
-            errorMessage: 'Gemini Omni વિડિયો જનરેશન સમયમર્યાદા (4 મિનિટ) વટાવી ગઈ.',
+            errorCategory: 'TEMPORARY_CAPACITY',
+            errorMessage: 'Gemini Omni video generation exceeded 4-minute polling timeout.',
             stage: 'video_generation',
             retryable: true,
         };
@@ -563,92 +735,109 @@ async function generateViaGeminiInteractions(model, apiKey, input) {
             model,
             operationId: interactionId || undefined,
             errorCode: err.code || 'GOOGLE_REQUEST_EXCEPTION',
+            errorCategory: 'TEMPORARY_CAPACITY',
             errorMessage: err.message,
-            possibleCauses: inferPossibleCauses(0, err.code || 'NETWORK', 'GEMINI_API'),
             stage: 'video_generation',
             retryable: true,
         };
     }
 }
 /**
- * Option B2: Gemini API Veo model (only called if ListModels confirmed predictLongRunning support)
+ * Vertex AI Veo 3.1 predictLongRunning
  */
-async function generateViaGeminiPredictLongRunning(model, apiKey, input) {
-    const instance = { prompt: input.prompt };
-    if (input.referenceImagePath && fs_1.default.existsSync(input.referenceImagePath)) {
-        const ext = path_1.default.extname(input.referenceImagePath).toLowerCase();
-        instance.image = {
-            bytesBase64Encoded: fs_1.default.readFileSync(input.referenceImagePath).toString('base64'),
-            mimeType: ext === '.png' ? 'image/png' : 'image/jpeg',
-        };
-    }
-    const parameters = {
-        aspectRatio: input.aspectRatio || '16:9',
-        durationSeconds: input.durationSeconds || 6,
-        sampleCount: 1,
-        negativePrompt: input.negativePrompt || exports.VEO_NEGATIVE_PROMPT,
-    };
-    if (input.resolution)
-        parameters.resolution = input.resolution;
-    let operationName = '';
+async function generateViaVertexVeo(model, projectId, region, token, audioEnabled, input) {
+    const base = `https://${region}-aiplatform.googleapis.com/v1/projects/${projectId}/locations/${region}/publishers/google/models/${encodeURIComponent(model)}`;
     try {
-        const startRes = await axios_1.default.post(`${GEMINI_BASE}/models/${encodeURIComponent(model)}:predictLongRunning`, { instances: [instance], parameters }, { headers: { 'x-goog-api-key': apiKey, 'Content-Type': 'application/json' }, timeout: 30000, validateStatus: () => true });
-        if (startRes.status >= 400) {
-            const apiErr = startRes.data?.error;
-            const errCode = String(apiErr?.status || `HTTP_${startRes.status}`);
+        const instance = { prompt: input.prompt };
+        if (input.referenceImagePath && fs_1.default.existsSync(input.referenceImagePath)) {
+            instance.image = {
+                bytesBase64Encoded: fs_1.default.readFileSync(input.referenceImagePath).toString('base64'),
+                mimeType: input.referenceImagePath.endsWith('.png') ? 'image/png' : 'image/jpeg',
+            };
+        }
+        const start = await axios_1.default.post(`${base}:predictLongRunning`, {
+            instances: [instance],
+            parameters: {
+                aspectRatio: input.aspectRatio || '16:9',
+                durationSeconds: input.durationSeconds || 6,
+                sampleCount: 1,
+                generateAudio: audioEnabled,
+            },
+        }, { headers: { Authorization: `Bearer ${token}` }, validateStatus: () => true, timeout: 30000 });
+        if (start.status >= 400) {
+            const apiErr = start.data?.error;
+            const classified = classifyGoogleError({
+                httpStatus: start.status,
+                rawCode: apiErr?.status || `HTTP_${start.status}`,
+                rawMessage: apiErr?.message || `Vertex AI error ${start.status}`,
+                headers: start.headers,
+                errorDetails: apiErr?.details,
+                apiType: 'VERTEX_AI',
+                model,
+            });
             return {
                 success: false,
                 provider: 'google',
-                apiType: 'GEMINI_API',
+                apiType: 'VERTEX_AI',
                 apiMethod: 'predictLongRunning',
                 model,
-                errorCode: errCode,
-                errorMessage: apiErr?.message || `Google Veo API error HTTP ${startRes.status}`,
-                possibleCauses: inferPossibleCauses(startRes.status, errCode, 'GEMINI_API'),
+                httpStatus: start.status,
+                errorCode: classified.providerCode,
+                errorCategory: classified.errorCategory,
+                errorMessage: classified.errorMessage,
+                quotaMetric: classified.quotaMetric,
+                quotaLimit: classified.quotaLimit,
+                retryAfterSec: classified.retryAfterSec,
+                recommendedAction: classified.recommendedAction,
+                possibleCauses: classified.possibleCauses,
                 stage: 'video_generation',
-                retryable: startRes.status === 429 || startRes.status >= 500,
+                retryable: classified.shouldRetry,
             };
         }
-        operationName = startRes.data?.name || '';
+        const opName = start.data?.name;
         for (let i = 0; i < 48; i++) {
             await new Promise((r) => setTimeout(r, 5000));
-            const pollRes = await axios_1.default.get(`${GEMINI_BASE}/${operationName}`, {
-                headers: { 'x-goog-api-key': apiKey },
-                timeout: 20000,
-                validateStatus: () => true,
-            });
-            if (pollRes.data?.done) {
-                if (pollRes.data?.error) {
-                    const errCode = String(pollRes.data.error.code || 'OPERATION_ERROR');
+            const poll = await axios_1.default.post(`${base}:fetchPredictOperation`, { operationName: opName }, { headers: { Authorization: `Bearer ${token}` }, validateStatus: () => true, timeout: 20000 });
+            if (poll.data?.done) {
+                if (poll.data?.error) {
+                    const classified = classifyGoogleError({
+                        httpStatus: poll.status,
+                        rawCode: String(poll.data.error.code || 'VERTEX_OP_ERROR'),
+                        rawMessage: poll.data.error.message,
+                        headers: poll.headers,
+                        errorDetails: poll.data.error.details,
+                        apiType: 'VERTEX_AI',
+                        model,
+                    });
                     return {
                         success: false,
                         provider: 'google',
-                        apiType: 'GEMINI_API',
+                        apiType: 'VERTEX_AI',
                         apiMethod: 'predictLongRunning',
                         model,
-                        operationId: operationName,
-                        errorCode: errCode,
-                        errorMessage: pollRes.data.error.message || 'Google Veo operation failed.',
-                        possibleCauses: inferPossibleCauses(0, errCode, 'GEMINI_API'),
+                        operationId: opName,
+                        errorCode: classified.providerCode,
+                        errorCategory: classified.errorCategory,
+                        errorMessage: classified.errorMessage,
+                        quotaMetric: classified.quotaMetric,
+                        quotaLimit: classified.quotaLimit,
+                        recommendedAction: classified.recommendedAction,
+                        possibleCauses: classified.possibleCauses,
                         stage: 'video_generation',
-                        retryable: false,
+                        retryable: classified.shouldRetry,
                     };
                 }
-                const resp = pollRes.data?.response || {};
-                const sample = resp?.generateVideoResponse?.generatedSamples?.[0] ||
-                    resp?.generatedVideos?.[0] ||
-                    resp?.predictions?.[0];
-                const videoUri = sample?.video?.uri || sample?.uri;
-                const b64 = sample?.video?.bytesBase64Encoded || sample?.bytesBase64Encoded;
+                const vid = poll.data?.response?.videos?.[0];
+                const b64 = vid?.bytesBase64Encoded;
+                const uri = vid?.gcsUri || vid?.uri;
                 if (b64) {
                     fs_1.default.writeFileSync(input.outVideoPath, Buffer.from(b64, 'base64'));
                 }
-                else if (videoUri) {
-                    const dlRes = await axios_1.default.get(videoUri, {
-                        headers: { 'x-goog-api-key': apiKey },
+                else if (uri && uri.startsWith('http')) {
+                    const dlRes = await axios_1.default.get(uri, {
+                        headers: { Authorization: `Bearer ${token}` },
                         responseType: 'arraybuffer',
                         timeout: 120000,
-                        maxRedirects: 5,
                     });
                     fs_1.default.writeFileSync(input.outVideoPath, Buffer.from(dlRes.data));
                 }
@@ -656,12 +845,13 @@ async function generateViaGeminiPredictLongRunning(model, apiKey, input) {
                     return {
                         success: false,
                         provider: 'google',
-                        apiType: 'GEMINI_API',
+                        apiType: 'VERTEX_AI',
                         apiMethod: 'predictLongRunning',
                         model,
-                        operationId: operationName,
+                        operationId: opName,
                         errorCode: 'NO_VIDEO_IN_RESPONSE',
-                        errorMessage: 'Google Veo ઓપરેશન પૂર્ણ થયું પરંતુ વિડિયો મળ્યો નથી.',
+                        errorCategory: 'UNKNOWN',
+                        errorMessage: 'Vertex AI operation completed without video bytes or HTTP URI.',
                         stage: 'video_generation',
                         retryable: false,
                     };
@@ -671,11 +861,12 @@ async function generateViaGeminiPredictLongRunning(model, apiKey, input) {
                     return {
                         success: false,
                         provider: 'google',
-                        apiType: 'GEMINI_API',
+                        apiType: 'VERTEX_AI',
                         apiMethod: 'predictLongRunning',
                         model,
-                        operationId: operationName,
+                        operationId: opName,
                         errorCode: 'INVALID_MP4_OUTPUT',
+                        errorCategory: 'UNKNOWN',
                         errorMessage: check.error || 'Generated file is not a valid playable MP4.',
                         stage: 'video_generation',
                         retryable: false,
@@ -684,10 +875,10 @@ async function generateViaGeminiPredictLongRunning(model, apiKey, input) {
                 return {
                     success: true,
                     provider: 'google',
-                    apiType: 'GEMINI_API',
+                    apiType: 'VERTEX_AI',
                     apiMethod: 'predictLongRunning',
                     model,
-                    operationId: operationName,
+                    operationId: opName,
                     videoPath: input.outVideoPath,
                     durationSec: check.durationSec,
                     hasAudio: check.hasAudio,
@@ -699,12 +890,13 @@ async function generateViaGeminiPredictLongRunning(model, apiKey, input) {
         return {
             success: false,
             provider: 'google',
-            apiType: 'GEMINI_API',
+            apiType: 'VERTEX_AI',
             apiMethod: 'predictLongRunning',
             model,
-            operationId: operationName,
-            errorCode: 'OPERATION_TIMEOUT',
-            errorMessage: 'Google Veo વિડિયો જનરેશન સમયમર્યાદા (4 મિનિટ) વટાવી ગઈ.',
+            operationId: opName,
+            errorCode: 'VERTEX_TIMEOUT',
+            errorCategory: 'TEMPORARY_CAPACITY',
+            errorMessage: 'Vertex AI operation timed out',
             stage: 'video_generation',
             retryable: true,
         };
@@ -713,11 +905,11 @@ async function generateViaGeminiPredictLongRunning(model, apiKey, input) {
         return {
             success: false,
             provider: 'google',
-            apiType: 'GEMINI_API',
+            apiType: 'VERTEX_AI',
             apiMethod: 'predictLongRunning',
             model,
-            operationId: operationName || undefined,
-            errorCode: err.code || 'GOOGLE_REQUEST_EXCEPTION',
+            errorCode: err.code || 'VERTEX_EXCEPTION',
+            errorCategory: 'TEMPORARY_CAPACITY',
             errorMessage: err.message,
             stage: 'video_generation',
             retryable: true,
@@ -725,231 +917,165 @@ async function generateViaGeminiPredictLongRunning(model, apiKey, input) {
     }
 }
 /**
- * Generates an actual AI video clip using the validated Google Video AI provider
- * (Option A: Vertex AI Veo 3.1, Option B: Gemini API Omni / available models).
- * Never calls unverified hardcoded legacy model IDs.
+ * Smart Retry with Exponential Backoff + Jitter (10s, 30s, 60s, 120s).
+ * NEVER retries QUOTA_EXCEEDED, BILLING_REQUIRED, or MODEL_LIMITATION.
+ */
+async function executeWithSmartRetry(fn) {
+    const delays = [10000, 30000, 60000, 120000];
+    const maxAttempts = Number(process.env.GOOGLE_VIDEO_MAX_RETRIES) || 2; // 1 initial + 1 smart retry for transient capacity
+    let attempts = 0;
+    while (true) {
+        attempts += 1;
+        const res = await fn();
+        if (res.success)
+            return { result: res, attempts };
+        // Stop immediately on hard quota, billing, or model errors
+        if (!res.retryable ||
+            res.errorCategory === 'QUOTA_EXCEEDED' ||
+            res.errorCategory === 'BILLING_REQUIRED' ||
+            res.errorCategory === 'MODEL_LIMITATION' ||
+            attempts >= maxAttempts) {
+            return { result: res, attempts };
+        }
+        const baseDelay = res.retryAfterSec ? Math.min(res.retryAfterSec * 1000, 120000) : delays[attempts - 1] || 30000;
+        const jitter = Math.floor(Math.random() * 2000);
+        await new Promise((r) => setTimeout(r, baseDelay + jitter));
+    }
+}
+/**
+ * Queued, Validated, Retry-Aware Google AI Video Generation.
  */
 async function generateGoogleVeoClip(input) {
+    const jobId = googleVideoQueueService_js_1.googleVideoQueue.nextJobId();
+    const createdAt = new Date().toISOString();
     const cfg = await (0, providerSettingsService_js_1.getProviderConfig)();
-    // Pre-flight validation: never waste requests on unconfigured or unavailable models
-    const validation = await validateGoogleVideoConnection();
-    if (cfg.googleApiType === 'VERTEX_AI') {
-        if (!validation.videoGenerationAvailable) {
-            return {
+    const initialModel = cfg.googleVideoModel || (cfg.googleApiType === 'VERTEX_AI' ? 'veo-3.1-fast-generate-001' : 'gemini-omni-1.2-flash');
+    const jobRecord = {
+        jobId,
+        articleId: input.articleId,
+        model: initialModel,
+        status: 'QUEUED',
+        attempt: 0,
+        maxAttempts: 2,
+        retryStatus: 'None',
+        createdAt,
+    };
+    googleVideoQueueService_js_1.googleVideoQueue.recordJob(jobRecord);
+    try {
+        return await googleVideoQueueService_js_1.googleVideoQueue.enqueue(input.articleId, async () => {
+            jobRecord.status = 'PROCESSING';
+            googleVideoQueueService_js_1.googleVideoQueue.recordJob({ ...jobRecord });
+            const validation = await validateGoogleVideoConnection();
+            const apiType = cfg.googleApiType || 'GEMINI_API';
+            if (!validation.videoGenerationAvailable || validation.availableModels.length === 0) {
+                const failRes = {
+                    success: false,
+                    provider: 'google',
+                    apiType,
+                    model: initialModel,
+                    jobId,
+                    errorCode: validation.errorCode || 'NO_VIDEO_MODELS_AVAILABLE',
+                    errorCategory: validation.errorCode?.includes('MISSING') ? 'BILLING_REQUIRED' : 'MODEL_LIMITATION',
+                    errorMessage: validation.errorMessage || 'No supported Google video models available.',
+                    possibleCauses: validation.possibleCauses,
+                    recommendedAction: validation.possibleCauses?.[0] || 'Check Google AI Video Diagnostics.',
+                    stage: 'video_generation',
+                    retryable: false,
+                };
+                recordDiagnosticAndJob(jobRecord, failRes, apiType, GEMINI_BASE);
+                return failRes;
+            }
+            // Filter out preview models from automatic fallback unless explicitly selected
+            const nonPreview = validation.availableModels.filter((m) => !m.isPreview);
+            const pool = nonPreview.length > 0 ? nonPreview : validation.availableModels;
+            const poolMap = new Map(pool.map((m) => [m.id, m]));
+            const orderedIds = Array.from(new Set([
+                ...(poolMap.has(cfg.googleVideoModel) ? [cfg.googleVideoModel] : []),
+                ...(poolMap.has(cfg.googleFallbackModel) ? [cfg.googleFallbackModel] : []),
+                ...pool.map((m) => m.id),
+            ]));
+            let finalRes = {
                 success: false,
                 provider: 'google',
-                apiType: 'VERTEX_AI',
-                apiMethod: 'predictLongRunning',
-                model: cfg.googleVideoModel || 'veo-3.1-generate-001',
-                errorCode: validation.errorCode || 'VERTEX_UNAVAILABLE',
-                errorMessage: validation.errorMessage || 'Vertex AI Veo models unavailable.',
-                possibleCauses: validation.possibleCauses,
+                apiType,
+                model: orderedIds[0] || initialModel,
+                jobId,
+                errorCode: 'NO_MODELS',
+                errorCategory: 'MODEL_LIMITATION',
+                errorMessage: 'કોઈ Google વિડિયો મોડેલ ઉપલબ્ધ નથી.',
                 stage: 'video_generation',
                 retryable: false,
             };
-        }
-        const candidates = Array.from(new Set([cfg.googleVideoModel, cfg.googleFallbackModel, ...validation.availableVideoModels].filter((m) => validation.availableVideoModels.includes(m))));
-        const model = candidates[0] || validation.availableVideoModels[0];
-        const region = cfg.googleRegion || 'us-central1';
-        try {
-            const base = `https://${region}-aiplatform.googleapis.com/v1/projects/${cfg.googleProjectId}/locations/${region}/publishers/google/models/${encodeURIComponent(model)}`;
-            const instance = { prompt: input.prompt };
-            if (cfg.googleReferenceImageEnabled === 'true' && input.referenceImagePath && fs_1.default.existsSync(input.referenceImagePath)) {
-                instance.image = {
-                    bytesBase64Encoded: fs_1.default.readFileSync(input.referenceImagePath).toString('base64'),
-                    mimeType: input.referenceImagePath.endsWith('.png') ? 'image/png' : 'image/jpeg',
+            for (const modelId of orderedIds) {
+                const meta = poolMap.get(modelId);
+                jobRecord.model = modelId;
+                const reqInput = {
+                    ...input,
+                    resolution: cfg.googleVideoResolution || input.resolution || '720p',
+                    durationSeconds: Number(cfg.googleVideoDuration) || input.durationSeconds || 5,
+                    referenceImagePath: cfg.googleReferenceImageEnabled === 'true' ? input.referenceImagePath : null,
                 };
-            }
-            const start = await axios_1.default.post(`${base}:predictLongRunning`, {
-                instances: [instance],
-                parameters: {
-                    aspectRatio: input.aspectRatio || '16:9',
-                    durationSeconds: input.durationSeconds || Number(cfg.googleVideoDuration) || 6,
-                    sampleCount: 1,
-                    generateAudio: cfg.googleAudioEnabled === 'true',
-                },
-            }, { headers: { Authorization: `Bearer ${cfg.googleVertexToken}` }, validateStatus: () => true, timeout: 30000 });
-            if (start.status >= 400) {
-                return {
-                    success: false,
-                    provider: 'google',
-                    apiType: 'VERTEX_AI',
-                    apiMethod: 'predictLongRunning',
-                    model,
-                    errorCode: `VERTEX_HTTP_${start.status}`,
-                    errorMessage: start.data?.error?.message || `Vertex AI error ${start.status}`,
-                    possibleCauses: inferPossibleCauses(start.status, `HTTP_${start.status}`, 'VERTEX_AI'),
-                    stage: 'video_generation',
-                    retryable: start.status === 429 || start.status >= 500,
-                };
-            }
-            const opName = start.data?.name;
-            for (let i = 0; i < 48; i++) {
-                await new Promise((r) => setTimeout(r, 5000));
-                const poll = await axios_1.default.post(`${base}:fetchPredictOperation`, { operationName: opName }, { headers: { Authorization: `Bearer ${cfg.googleVertexToken}` }, validateStatus: () => true, timeout: 20000 });
-                if (poll.data?.done) {
-                    if (poll.data?.error) {
-                        const errCode = String(poll.data.error.code || 'VERTEX_OP_ERROR');
-                        return {
-                            success: false,
-                            provider: 'google',
-                            apiType: 'VERTEX_AI',
-                            apiMethod: 'predictLongRunning',
-                            model,
-                            operationId: opName,
-                            errorCode: errCode,
-                            errorMessage: poll.data.error.message,
-                            possibleCauses: inferPossibleCauses(0, errCode, 'VERTEX_AI'),
-                            stage: 'video_generation',
-                            retryable: false,
-                        };
+                const { result, attempts } = await executeWithSmartRetry(() => {
+                    if (apiType === 'VERTEX_AI') {
+                        return generateViaVertexVeo(modelId, cfg.googleProjectId, cfg.googleRegion || 'us-central1', cfg.googleVertexToken, cfg.googleAudioEnabled === 'true', reqInput);
                     }
-                    const vid = poll.data?.response?.videos?.[0];
-                    const b64 = vid?.bytesBase64Encoded;
-                    const uri = vid?.gcsUri || vid?.uri;
-                    if (b64) {
-                        fs_1.default.writeFileSync(input.outVideoPath, Buffer.from(b64, 'base64'));
-                    }
-                    else if (uri && uri.startsWith('http')) {
-                        const dlRes = await axios_1.default.get(uri, {
-                            headers: { Authorization: `Bearer ${cfg.googleVertexToken}` },
-                            responseType: 'arraybuffer',
-                            timeout: 120000,
-                        });
-                        fs_1.default.writeFileSync(input.outVideoPath, Buffer.from(dlRes.data));
-                    }
-                    else {
-                        return {
-                            success: false,
-                            provider: 'google',
-                            apiType: 'VERTEX_AI',
-                            apiMethod: 'predictLongRunning',
-                            model,
-                            operationId: opName,
-                            errorCode: 'NO_VIDEO_IN_RESPONSE',
-                            errorMessage: 'Vertex AI operation completed without video bytes or HTTP URI.',
-                            stage: 'video_generation',
-                            retryable: false,
-                        };
-                    }
-                    const check = await verifyGeneratedMp4(input.outVideoPath);
-                    if (!check.valid) {
-                        return {
-                            success: false,
-                            provider: 'google',
-                            apiType: 'VERTEX_AI',
-                            apiMethod: 'predictLongRunning',
-                            model,
-                            operationId: opName,
-                            errorCode: 'INVALID_MP4_OUTPUT',
-                            errorMessage: check.error || 'Generated file is not a valid playable MP4.',
-                            stage: 'video_generation',
-                            retryable: false,
-                        };
-                    }
-                    return {
-                        success: true,
-                        provider: 'google',
-                        apiType: 'VERTEX_AI',
-                        apiMethod: 'predictLongRunning',
-                        model,
-                        operationId: opName,
-                        videoPath: input.outVideoPath,
-                        durationSec: check.durationSec,
-                        hasAudio: check.hasAudio,
-                        stage: 'video_generation',
-                        retryable: false,
-                    };
+                    return generateViaGeminiInteractions(modelId, cfg.googleVideoApiKey, reqInput);
+                });
+                jobRecord.attempt = attempts;
+                finalRes = { ...result, jobId };
+                if (finalRes.success) {
+                    recordDiagnosticAndJob(jobRecord, finalRes, apiType, meta.apiMethod === 'interactions' ? `${GEMINI_BASE}/interactions` : 'vertex:predictLongRunning');
+                    return finalRes;
+                }
+                // Stop immediately on quota/billing errors — do not spam fallback models with the same exhausted key
+                if (finalRes.errorCategory === 'QUOTA_EXCEEDED' || finalRes.errorCategory === 'BILLING_REQUIRED') {
+                    break;
                 }
             }
-            return {
-                success: false,
-                provider: 'google',
-                apiType: 'VERTEX_AI',
-                apiMethod: 'predictLongRunning',
-                model,
-                operationId: opName,
-                errorCode: 'VERTEX_TIMEOUT',
-                errorMessage: 'Vertex AI operation timed out',
-                stage: 'video_generation',
-                retryable: true,
-            };
-        }
-        catch (err) {
-            return {
-                success: false,
-                provider: 'google',
-                apiType: 'VERTEX_AI',
-                apiMethod: 'predictLongRunning',
-                model,
-                errorCode: err.code || 'VERTEX_EXCEPTION',
-                errorMessage: err.message,
-                possibleCauses: inferPossibleCauses(0, err.code || 'NETWORK', 'VERTEX_AI'),
-                stage: 'video_generation',
-                retryable: true,
-            };
-        }
+            recordDiagnosticAndJob(jobRecord, finalRes, apiType, apiType === 'VERTEX_AI' ? 'vertex:predictLongRunning' : `${GEMINI_BASE}/interactions`);
+            return finalRes;
+        });
     }
-    // Option B: Gemini API (use ONLY genuinely discovered available models)
-    if (!cfg.googleVideoApiKey) {
-        return {
+    catch (err) {
+        const failRes = {
             success: false,
             provider: 'google',
-            apiType: 'GEMINI_API',
-            model: cfg.googleVideoModel || 'gemini-omni-1.2-flash',
-            errorCode: 'MISSING_GOOGLE_API_KEY',
-            errorMessage: 'Google API Key રૂપરેખાંકિત નથી. AI Provider Settings માં Google API Key ઉમેરો.',
-            possibleCauses: ['Enter your Gemini API Key in Provider Settings'],
+            apiType: cfg.googleApiType || 'GEMINI_API',
+            model: initialModel,
+            jobId,
+            errorCode: err.message?.startsWith('QUEUE_FULL') ? 'CONCURRENCY_LIMIT' : 'QUEUE_ERROR',
+            errorCategory: 'CONCURRENCY_LIMIT',
+            errorMessage: err.message,
             stage: 'video_generation',
-            retryable: false,
+            retryable: true,
         };
+        recordDiagnosticAndJob(jobRecord, failRes, cfg.googleApiType || 'GEMINI_API', GEMINI_BASE);
+        return failRes;
     }
-    if (!validation.videoGenerationAvailable || validation.availableModels.length === 0) {
-        return {
-            success: false,
-            provider: 'google',
-            apiType: 'GEMINI_API',
-            model: cfg.googleVideoModel || 'gemini-omni-1.2-flash',
-            errorCode: validation.errorCode || 'NO_VIDEO_MODELS_AVAILABLE',
-            errorMessage: validation.errorMessage || 'આ Google API Key પર કોઈ વિડિયો જનરેશન મોડેલ ઉપલબ્ધ નથી.',
-            possibleCauses: validation.possibleCauses,
-            stage: 'video_generation',
-            retryable: false,
-        };
-    }
-    // Order candidates: primary (if available) -> fallback (if available) -> remaining discovered models
-    const discoveredMap = new Map(validation.availableModels.map((m) => [m.id, m]));
-    const orderedIds = Array.from(new Set([
-        ...(discoveredMap.has(cfg.googleVideoModel) ? [cfg.googleVideoModel] : []),
-        ...(discoveredMap.has(cfg.googleFallbackModel) ? [cfg.googleFallbackModel] : []),
-        ...validation.availableVideoModels,
-    ]));
-    let lastResult = {
-        success: false,
-        provider: 'google',
-        apiType: 'GEMINI_API',
-        model: orderedIds[0] || cfg.googleVideoModel,
-        errorCode: 'NO_MODELS',
-        errorMessage: 'કોઈ Google વિડિયો મોડેલ ઉપલબ્ધ નથી.',
-        stage: 'video_generation',
-        retryable: false,
+}
+function recordDiagnosticAndJob(jobRecord, res, apiType, apiEndpoint) {
+    const now = new Date().toISOString();
+    jobRecord.status = res.success ? 'COMPLETED' : 'FAILED';
+    jobRecord.completedAt = now;
+    jobRecord.errorCategory = res.errorCategory;
+    jobRecord.errorMessage = res.errorMessage;
+    jobRecord.retryStatus = res.errorCategory === 'QUOTA_EXHAUSTED' || res.errorCategory === 'QUOTA_EXCEEDED' ? 'Disabled' : res.retryable ? 'Scheduled' : 'None';
+    googleVideoQueueService_js_1.googleVideoQueue.recordJob({ ...jobRecord });
+    const diag = {
+        status: res.success ? 'SUCCESS' : 'FAILED',
+        timestamp: now,
+        model: res.model,
+        apiType,
+        apiEndpoint,
+        httpStatus: res.httpStatus,
+        errorCategory: res.errorCategory,
+        providerCode: res.errorCode,
+        errorMessage: res.errorMessage,
+        quotaMetric: res.quotaMetric,
+        quotaLimit: res.quotaLimit,
+        retryAfterSec: res.retryAfterSec,
+        recommendedAction: res.recommendedAction,
+        operationId: res.operationId,
     };
-    for (const modelId of orderedIds) {
-        const meta = discoveredMap.get(modelId);
-        const reqInput = {
-            ...input,
-            resolution: cfg.googleVideoResolution || input.resolution || '720p',
-            durationSeconds: Number(cfg.googleVideoDuration) || input.durationSeconds || 6,
-            referenceImagePath: cfg.googleReferenceImageEnabled === 'true' ? input.referenceImagePath : null,
-        };
-        const res = meta.apiMethod === 'interactions'
-            ? await generateViaGeminiInteractions(modelId, cfg.googleVideoApiKey, reqInput)
-            : await generateViaGeminiPredictLongRunning(modelId, cfg.googleVideoApiKey, reqInput);
-        if (res.success)
-            return res;
-        lastResult = res;
-        if (res.errorCode === 'UNAUTHENTICATED' || res.errorCode === 'PERMISSION_DENIED')
-            break;
-    }
-    return lastResult;
+    googleVideoQueueService_js_1.googleVideoQueue.recordLastRequest(diag);
 }

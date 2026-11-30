@@ -13,7 +13,7 @@ import { createClonedVoiceProfile, deleteVoiceProfile, listVoiceProfiles, testVo
 import { generateGujaratiSubtitles, saveSrtFile } from '../services/aiVideo/subtitleService.js';
 import { enqueueVideoRenderJob, cancelVideoJob, retryVideoJob } from '../services/aiVideo/aiVideoJobService.js';
 import { checkProvidersHealth, getSafeProviderConfigForClient, updateProviderConfig } from '../services/aiVideo/providerSettingsService.js';
-import { validateGoogleVideoConnection, generateGoogleVeoClip, buildVeoNewsFootagePrompt } from '../services/aiVideo/googleVideoService.js';
+import { validateGoogleVideoConnection, generateGoogleVeoClip, buildVeoNewsFootagePrompt, getGoogleVideoDiagnostics } from '../services/aiVideo/googleVideoService.js';
 import { optimizeForGujaratiSpeech } from '../services/aiVideo/aiNewsWriterService.js';
 
 export async function getStudioDashboard(req: AuthenticatedRequest, res: Response, next: NextFunction) {
@@ -785,6 +785,15 @@ export async function validateGoogleProvider(req: AuthenticatedRequest, res: Res
   }
 }
 
+export async function getGoogleDiagnostics(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await getGoogleVideoDiagnostics();
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function testGoogleVideoGeneration(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
     const testDir = path.join(process.cwd(), 'uploads', 'ai-tmp');
@@ -792,11 +801,11 @@ export async function testGoogleVideoGeneration(req: AuthenticatedRequest, res: 
     const outPath = path.join(testDir, `google_video_test_${Date.now()}.mp4`);
     const testPrompt =
       req.body.prompt ||
-      'Generate an 8-second professional television news background video. Modern blue newsroom. Professional broadcast lighting. Camera movement. Realistic video footage. 16:9 aspect ratio. High-quality television broadcast style. Do not generate a slideshow. Do not generate a static image. Do not generate an animated photograph.';
+      'A professional blue television newsroom. Realistic broadcast video. Subtle camera movement. Professional studio lighting. No static slideshow. 16:9. 5 seconds.';
     const result = await generateGoogleVeoClip({
       prompt: testPrompt,
       aspectRatio: '16:9',
-      durationSeconds: 8,
+      durationSeconds: Number(req.body.durationSeconds) || 5,
       outVideoPath: outPath,
     });
     if (!result.success) {

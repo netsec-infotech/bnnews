@@ -46,5 +46,6 @@ router.get('/providers', studioAdmins, aiVideoNewsController_js_1.getProvidersCo
 router.put('/providers/settings', studioAdmins, aiVideoNewsController_js_1.saveProvidersConfig);
 router.get('/providers/health', aiVideoNewsController_js_1.getProvidersHealthStatus);
 router.get('/providers/google/validate', studioAdmins, aiVideoNewsController_js_1.validateGoogleProvider);
+router.get('/providers/google/diagnostics', studioAdmins, aiVideoNewsController_js_1.getGoogleDiagnostics);
 router.post('/providers/google/test-generate', studioAdmins, aiVideoNewsController_js_1.testGoogleVideoGeneration);
 exports.default = router;

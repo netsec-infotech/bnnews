@@ -142,6 +142,7 @@ export default function AiVideoNewsStudioPage() {
   const [providerHealth, setProviderHealth] = useState<any>(null);
   const [savingProviders, setSavingProviders] = useState(false);
   const [googleValidation, setGoogleValidation] = useState<any>(null);
+  const [googleDiagnostics, setGoogleDiagnostics] = useState<any>(null);
   const [testingGoogle, setTestingGoogle] = useState(false);
   const [testingGoogleVideo, setTestingGoogleVideo] = useState(false);
   const [voiceTestAudioUrl, setVoiceTestAudioUrl] = useState<string | null>(null);
@@ -1718,8 +1719,12 @@ export default function AiVideoNewsStudioPage() {
                 onClick={async () => {
                   setTestingGoogle(true);
                   try {
-                    const v = await api.get('/ai-video-news/providers/google/validate');
+                    const [v, diag] = await Promise.all([
+                      api.get('/ai-video-news/providers/google/validate'),
+                      api.get('/ai-video-news/providers/google/diagnostics'),
+                    ]);
                     setGoogleValidation(v.data?.data);
+                    setGoogleDiagnostics(diag.data?.data);
                   } catch (err: any) {
                     setErrorBanner(err.response?.data?.message || 'Google API ચકાસણી નિષ્ફળ');
                   } finally {
@@ -1728,7 +1733,7 @@ export default function AiVideoNewsStudioPage() {
                 }}
                 className="px-4 py-2.5 bg-[#202A72] text-white rounded-lg text-xs font-bold disabled:opacity-50"
               >
-                {testingGoogle ? 'ચકાસણી...' : 'Test Google Video AI (Discover Models)'}
+                {testingGoogle ? 'ચકાસણી...' : 'Test Google Video AI & Quota'}
               </button>
 
               <button
@@ -1737,24 +1742,29 @@ export default function AiVideoNewsStudioPage() {
                 onClick={async () => {
                   setTestingGoogleVideo(true);
                   setErrorBanner(null);
+                  setSuccessBanner(null);
                   try {
-                    const r = await api.post('/ai-video-news/providers/google/test-generate', {});
-                    setSuccessBanner(r.data?.message || 'Test Video Generated!');
+                    const r = await api.post('/ai-video-news/providers/google/test-generate', { durationSeconds: 5 });
+                    setSuccessBanner(r.data?.message || 'Test 5-Second Video Generated!');
                   } catch (err: any) {
                     const d = err.response?.data;
-                    const causes = Array.isArray(d?.possibleCauses) && d.possibleCauses.length
-                      ? ` | Causes: ${d.possibleCauses.join('; ')}`
-                      : '';
+                    const action = d?.recommendedAction ? ` | Action: ${d.recommendedAction}` : '';
                     setErrorBanner(
-                      d?.errorCode ? `[${d.errorCode}] (${d.model} • ${d.apiMethod || d.apiType || 'google'}): ${d.errorMessage}${causes}` : d?.message || 'Test Video Generation Failed'
+                      d?.errorCode
+                        ? `VIDEO GENERATION FAILED [${d.errorCategory || d.errorCode}] (${d.model}): ${d.errorMessage}${action}`
+                        : d?.message || 'VIDEO GENERATION FAILED'
                     );
                   } finally {
+                    try {
+                      const diag = await api.get('/ai-video-news/providers/google/diagnostics');
+                      setGoogleDiagnostics(diag.data?.data);
+                    } catch { /* ignore */ }
                     setTestingGoogleVideo(false);
                   }
                 }}
                 className="px-4 py-2.5 bg-[#ED1C2E] text-white rounded-lg text-xs font-bold disabled:opacity-50"
               >
-                {testingGoogleVideo ? 'Generating Video Clip...' : 'Test Video Generation'}
+                {testingGoogleVideo ? 'Testing 5s Video...' : 'Test 5-Second Video'}
               </button>
             </div>
 
@@ -1782,6 +1792,42 @@ export default function AiVideoNewsStudioPage() {
                       <li key={idx}>{c}</li>
                     ))}
                   </ul>
+                )}
+              </div>
+            )}
+
+            {googleDiagnostics && (
+              <div className="p-4 rounded-xl border border-slate-300 bg-slate-50 text-xs space-y-2">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-bold text-[#171F50] uppercase tracking-wide">GOOGLE VIDEO AI DIAGNOSTICS</h3>
+                  <span className={`px-2 py-0.5 rounded font-bold ${googleDiagnostics.quotaStatus === 'EXHAUSTED' ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-700'}`}>
+                    QUOTA: {googleDiagnostics.quotaStatus}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px]">
+                  <div><strong>API Type:</strong> {googleDiagnostics.apiType}</div>
+                  <div><strong>Project:</strong> {googleDiagnostics.projectId || 'AI_STUDIO_KEY'}</div>
+                  <div><strong>Region:</strong> {googleDiagnostics.region || 'GLOBAL'}</div>
+                  <div><strong>Model:</strong> {googleDiagnostics.selectedModel}</div>
+                  <div><strong>Billing:</strong> {googleDiagnostics.billingStatus || 'UNKNOWN'}</div>
+                  <div><strong>Queue:</strong> {googleDiagnostics.activeJobs}/{googleDiagnostics.maxConcurrentJobs} active ({googleDiagnostics.queuedJobs}/{googleDiagnostics.queueCapacity} queued)</div>
+                </div>
+                {googleDiagnostics.lastRequest?.status !== 'NONE' && (
+                  <div className={`p-2.5 rounded border ${googleDiagnostics.lastRequest.status === 'SUCCESS' ? 'bg-emerald-50 border-emerald-200' : 'bg-red-50 border-red-200'}`}>
+                    <p className="font-bold">
+                      Last Request: {googleDiagnostics.lastRequest.status} ({googleDiagnostics.lastRequest.model})
+                      {googleDiagnostics.lastRequest.errorCategory ? ` • ${googleDiagnostics.lastRequest.errorCategory}` : ''}
+                    </p>
+                    {googleDiagnostics.lastRequest.errorMessage && (
+                      <p className="text-red-700 mt-0.5">{googleDiagnostics.lastRequest.errorMessage}</p>
+                    )}
+                    {googleDiagnostics.lastRequest.quotaLimit && (
+                      <p className="text-red-700"><strong>Quota Limit:</strong> {googleDiagnostics.lastRequest.quotaLimit} {googleDiagnostics.lastRequest.retryAfterSec ? `(Retry-After: ${googleDiagnostics.lastRequest.retryAfterSec}s)` : ''}</p>
+                    )}
+                    {googleDiagnostics.lastRequest.recommendedAction && (
+                      <p className="text-slate-800 mt-1"><strong>Recommended Action:</strong> {googleDiagnostics.lastRequest.recommendedAction}</p>
+                    )}
+                  </div>
                 )}
               </div>
             )}

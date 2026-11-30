@@ -30,6 +30,7 @@ exports.saveProvidersConfig = saveProvidersConfig;
 exports.getProvidersHealthStatus = getProvidersHealthStatus;
 exports.downloadSubtitleSrt = downloadSubtitleSrt;
 exports.validateGoogleProvider = validateGoogleProvider;
+exports.getGoogleDiagnostics = getGoogleDiagnostics;
 exports.testGoogleVideoGeneration = testGoogleVideoGeneration;
 exports.testStandardGujaratiVoice = testStandardGujaratiVoice;
 const fs_1 = __importDefault(require("fs"));
@@ -763,6 +764,15 @@ async function validateGoogleProvider(req, res, next) {
         next(err);
     }
 }
+async function getGoogleDiagnostics(req, res, next) {
+    try {
+        const data = await (0, googleVideoService_js_1.getGoogleVideoDiagnostics)();
+        res.json({ success: true, data });
+    }
+    catch (err) {
+        next(err);
+    }
+}
 async function testGoogleVideoGeneration(req, res, next) {
     try {
         const testDir = path_1.default.join(process.cwd(), 'uploads', 'ai-tmp');
@@ -770,11 +780,11 @@ async function testGoogleVideoGeneration(req, res, next) {
             fs_1.default.mkdirSync(testDir, { recursive: true });
         const outPath = path_1.default.join(testDir, `google_video_test_${Date.now()}.mp4`);
         const testPrompt = req.body.prompt ||
-            'Generate an 8-second professional television news background video. Modern blue newsroom. Professional broadcast lighting. Camera movement. Realistic video footage. 16:9 aspect ratio. High-quality television broadcast style. Do not generate a slideshow. Do not generate a static image. Do not generate an animated photograph.';
+            'A professional blue television newsroom. Realistic broadcast video. Subtle camera movement. Professional studio lighting. No static slideshow. 16:9. 5 seconds.';
         const result = await (0, googleVideoService_js_1.generateGoogleVeoClip)({
             prompt: testPrompt,
             aspectRatio: '16:9',
-            durationSeconds: 8,
+            durationSeconds: Number(req.body.durationSeconds) || 5,
             outVideoPath: outPath,
         });
         if (!result.success) {

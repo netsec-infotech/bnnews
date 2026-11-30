@@ -29,6 +29,7 @@ import {
   saveProvidersConfig,
   getProvidersHealthStatus,
   validateGoogleProvider,
+  getGoogleDiagnostics,
   testGoogleVideoGeneration,
   testStandardGujaratiVoice,
   downloadSubtitleSrt,
@@ -84,6 +85,7 @@ router.get('/providers', studioAdmins, getProvidersConfig);
 router.put('/providers/settings', studioAdmins, saveProvidersConfig);
 router.get('/providers/health', getProvidersHealthStatus);
 router.get('/providers/google/validate', studioAdmins, validateGoogleProvider);
+router.get('/providers/google/diagnostics', studioAdmins, getGoogleDiagnostics);
 router.post('/providers/google/test-generate', studioAdmins, testGoogleVideoGeneration);
 
 export default router;
