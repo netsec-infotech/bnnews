@@ -58,6 +58,7 @@ export const AdminSidebar: React.FC<{
     { title: 'નવો સમાચાર ઉમેરો', href: '/admin/news/create', icon: PlusCircle },
     { title: 'રિપોર્ટર્સ (Reporters)', href: '/admin/reporters', icon: UserCheck },
     { title: 'વિડીયો અને રીલ્સ', href: '/admin/videos', icon: Video },
+    { title: 'AI વિડીયો ન્યૂઝ સ્ટુડિયો', href: '/admin/ai-video-news', icon: Sparkles, badge: 'AI' },
     { title: 'RSS સ્ત્રોતો', href: '/admin/rss-sources', icon: Rss },
     { title: 'કેટેગરી વ્યવસ્થાપન', href: '/admin/categories', icon: FolderTree },
     { title: 'મીડિયા લાયબ્રેરી', href: '/admin/media', icon: ImageIcon },

@@ -12,6 +12,7 @@ import { errorHandler } from './middleware/errorHandler.js';
 import authRoutes from './routes/authRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
 import publicRoutes from './routes/publicRoutes.js';
+import aiVideoNewsRoutes from './routes/aiVideoNewsRoutes.js';
 
 // Background Scheduler
 import { startRssCronScheduler } from './workers/rssWorker.js';
@@ -96,6 +97,8 @@ app.use('/auth', authRoutes);
 
 app.use('/api/admin', adminRoutes);
 app.use('/admin', adminRoutes);
+
+app.use(['/api/ai-video-news', '/ai-video-news', '/api/admin/ai-video-news', '/admin/ai-video-news'], aiVideoNewsRoutes);
 
 app.use('/api', publicRoutes);
 app.use('/', publicRoutes);

@@ -15,6 +15,7 @@ const errorHandler_js_1 = require("./middleware/errorHandler.js");
 const authRoutes_js_1 = __importDefault(require("./routes/authRoutes.js"));
 const adminRoutes_js_1 = __importDefault(require("./routes/adminRoutes.js"));
 const publicRoutes_js_1 = __importDefault(require("./routes/publicRoutes.js"));
+const aiVideoNewsRoutes_js_1 = __importDefault(require("./routes/aiVideoNewsRoutes.js"));
 // Background Scheduler
 const rssWorker_js_1 = require("./workers/rssWorker.js");
 const app = (0, express_1.default)();
@@ -78,6 +79,7 @@ app.use('/api/auth', authRoutes_js_1.default);
 app.use('/auth', authRoutes_js_1.default);
 app.use('/api/admin', adminRoutes_js_1.default);
 app.use('/admin', adminRoutes_js_1.default);
+app.use(['/api/ai-video-news', '/ai-video-news', '/api/admin/ai-video-news', '/admin/ai-video-news'], aiVideoNewsRoutes_js_1.default);
 app.use('/api', publicRoutes_js_1.default);
 app.use('/', publicRoutes_js_1.default);
 // 404 Handler

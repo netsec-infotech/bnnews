@@ -744,3 +744,182 @@ model ContactEnquiry {
   @@map("contact_enquiries")
 }
 
+// ==========================================
+// AI VIDEO NEWS STUDIO (Module 11)
+// ==========================================
+
+enum AiAnchorGender {
+  FEMALE
+  MALE
+}
+
+enum AiAnchorMode {
+  ANAYA
+  DHRUV
+  CONVERSATION
+}
+
+enum AiVideoFormat {
+  YOUTUBE_16_9
+  REELS_9_16
+  SHORTS_9_16
+  FACEBOOK_16_9
+  FACEBOOK_9_16
+}
+
+enum AiVideoJobStatus {
+  DRAFT
+  SCRIPT_GENERATED
+  AUDIO_GENERATED
+  VIDEO_PROCESSING
+  RENDERING
+  READY_FOR_REVIEW
+  APPROVED
+  PUBLISHED
+  FAILED
+  CANCELLED
+}
+
+model AiAnchor {
+  id                   String         @id @default(uuid())
+  slug                 String         @unique // 'anaya' | 'dhruv'
+  name                 String
+  nameGu               String         @map("name_gu")
+  gender               AiAnchorGender
+  roleTitle            String         @map("role_title")
+  language             String         @default("gu")
+  avatarUrl            String         @map("avatar_url")
+  studioBackgroundUrl  String?        @map("studio_background_url")
+  voiceCharacteristics String         @db.Text @map("voice_characteristics")
+  visualIdentity       String         @db.Text @map("visual_identity")
+  defaultTtsProvider   String         @default("VOICEBOX") @map("default_tts_provider")
+  defaultVoiceId       String?        @map("default_voice_id")
+  defaultSpeed         Float          @default(1.0) @map("default_speed")
+  defaultPitch         Float          @default(1.0) @map("default_pitch")
+  isDefault            Boolean        @default(true) @map("is_default")
+  isActive             Boolean        @default(true) @map("is_active")
+  createdAt            DateTime       @default(now()) @map("created_at")
+  updatedAt            DateTime       @updatedAt @map("updated_at")
+
+  projects             AiVideoProject[]
+
+  @@map("ai_anchors")
+}
+
+model AiVoiceProfile {
+  id                String         @id @default(uuid())
+  name              String
+  nameGu            String?        @map("name_gu")
+  provider          String         @default("LOCAL_TTS") // VOICEBOX | INDIGF5 | MAYA2 | LOCAL_TTS | EXTERNAL_API
+  providerVoiceId   String?        @map("provider_voice_id")
+  gender            AiAnchorGender
+  language          String         @default("gu")
+  sampleUrl         String?        @map("sample_url")
+  sampleDurationSec Int?           @map("sample_duration_sec")
+  isCloned          Boolean        @default(false) @map("is_cloned")
+  consentConfirmed  Boolean        @default(false) @map("consent_confirmed")
+  consentNote       String?        @db.Text @map("consent_note")
+  consentRecordedBy String?        @map("consent_recorded_by")
+  consentAt         DateTime?      @map("consent_at")
+  isActive          Boolean        @default(true) @map("is_active")
+  createdAt         DateTime       @default(now()) @map("created_at")
+  updatedAt         DateTime       @updatedAt @map("updated_at")
+
+  projects          AiVideoProject[]
+
+  @@index([provider, isActive])
+  @@map("ai_voice_profiles")
+}
+
+model AiVideoProject {
+  id                  String           @id @default(uuid())
+  newsId              String?          @map("news_id")
+  categoryId          String?          @map("category_id")
+  sourceName          String?          @map("source_name")
+  sourceUrl           String?          @map("source_url")
+  sourcePublishedAt   DateTime?        @map("source_published_at")
+  originalHeadline    String?          @db.Text @map("original_headline")
+  originalContent     String?          @db.Text @map("original_content")
+  isSensitive         Boolean          @default(false) @map("is_sensitive")
+
+  // AI Generated Script
+  headlineGu          String           @map("headline_gu")
+  breakingHeadlineGu  String?          @map("breaking_headline_gu")
+  introGu             String?          @db.Text @map("intro_gu")
+  scriptGu            String?          @db.Text @map("script_gu")
+  closingGu           String?          @db.Text @map("closing_gu")
+  speakerSegments     Json?            @map("speaker_segments")
+  scriptStyle         String           @default("Regular News") @map("script_style")
+  llmProvider         String?          @map("llm_provider")
+
+  // Anchor & Voice Settings
+  anchorMode          AiAnchorMode     @default(ANAYA) @map("anchor_mode")
+  anchorId            String?          @map("anchor_id")
+  voiceProfileId      String?          @map("voice_profile_id")
+  voiceSpeed          Float            @default(1.0) @map("voice_speed")
+  voicePitch          Float            @default(1.0) @map("voice_pitch")
+  voiceEmotion        String?          @default("neutral") @map("voice_emotion")
+
+  // Format & Production Settings
+  format              AiVideoFormat    @default(YOUTUBE_16_9)
+  targetDurationSec   Int              @default(60) @map("target_duration_sec")
+  backgroundTheme     String           @default("BN_STUDIO_NAVY_RED") @map("background_theme")
+  subtitleStyle       Json?            @map("subtitle_style")
+
+  // Generated Assets
+  audioUrl            String?          @map("audio_url")
+  audioDurationSec    Int?             @map("audio_duration_sec")
+  videoUrl            String?          @map("video_url")
+  thumbnailUrl        String?          @map("thumbnail_url")
+  subtitleSrtUrl      String?          @map("subtitle_srt_url")
+  subtitlesJson       Json?            @map("subtitles_json")
+  visualsJson         Json?            @map("visuals_json")
+  timelineJson        Json?            @map("timeline_json")
+
+  // Social Metadata
+  socialCaption       String?          @db.Text @map("social_caption")
+  socialHashtags      String?          @map("social_hashtags")
+  socialDescription   String?          @db.Text @map("social_description")
+
+  // Workflow Status & Approval
+  status              AiVideoJobStatus @default(DRAFT)
+  progress            Int              @default(0)
+  errorMessage        String?          @db.Text @map("error_message")
+  createdById         String?          @map("created_by_id")
+  approvedById        String?          @map("approved_by_id")
+  approvedAt          DateTime?        @map("approved_at")
+  publishedAt         DateTime?        @map("published_at")
+  publishedVideoId    String?          @map("published_video_id")
+  createdAt           DateTime         @default(now()) @map("created_at")
+  updatedAt           DateTime         @updatedAt @map("updated_at")
+
+  anchor              AiAnchor?        @relation(fields: [anchorId], references: [id], onDelete: SetNull)
+  voiceProfile        AiVoiceProfile?  @relation(fields: [voiceProfileId], references: [id], onDelete: SetNull)
+  jobs                AiVideoJob[]
+
+  @@index([status, createdAt])
+  @@index([anchorMode, format])
+  @@map("ai_video_projects")
+}
+
+model AiVideoJob {
+  id           String           @id @default(uuid())
+  projectId    String           @map("project_id")
+  step         String           // SCRIPT | AUDIO | SUBTITLES | VIDEO_RENDER | FULL_PIPELINE
+  status       AiVideoJobStatus @default(DRAFT)
+  progress     Int              @default(0)
+  attemptCount Int              @default(1) @map("attempt_count")
+  errorLog     String?          @db.Text @map("error_log")
+  metadata     Json?
+  startedAt    DateTime?        @map("started_at")
+  completedAt  DateTime?        @map("completed_at")
+  createdAt    DateTime         @default(now()) @map("created_at")
+  updatedAt    DateTime         @updatedAt @map("updated_at")
+
+  project      AiVideoProject   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, createdAt])
+  @@index([status])
+  @@map("ai_video_jobs")
+}
+
