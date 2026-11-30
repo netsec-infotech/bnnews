@@ -3,6 +3,8 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.getFfmpegPath = getFfmpegPath;
+exports.getFfprobePath = getFfprobePath;
 exports.getProviderConfig = getProviderConfig;
 exports.getSafeProviderConfigForClient = getSafeProviderConfigForClient;
 exports.updateProviderConfig = updateProviderConfig;
@@ -11,9 +13,32 @@ exports.checkProvidersHealth = checkProvidersHealth;
 const axios_1 = __importDefault(require("axios"));
 const child_process_1 = require("child_process");
 const util_1 = require("util");
+const fs_1 = __importDefault(require("fs"));
 const prisma_js_1 = require("../../config/prisma.js");
 const encryptionService_js_1 = require("../encryptionService.js");
 const execFileAsync = (0, util_1.promisify)(child_process_1.execFile);
+function getFfmpegPath() {
+    try {
+        const staticPath = require('ffmpeg-static');
+        if (staticPath && fs_1.default.existsSync(staticPath))
+            return staticPath;
+    }
+    catch {
+        // fallback to PATH
+    }
+    return 'ffmpeg';
+}
+function getFfprobePath() {
+    try {
+        const probe = require('ffprobe-static');
+        if (probe?.path && fs_1.default.existsSync(probe.path))
+            return probe.path;
+    }
+    catch {
+        // fallback to PATH
+    }
+    return 'ffprobe';
+}
 const SETTING_KEYS = [
     'llmProvider',
     'ollamaUrl',
@@ -37,7 +62,7 @@ const DEFAULTS = {
     ollamaUrl: process.env.OLLAMA_URL || 'http://127.0.0.1:11434',
     ollamaModel: process.env.OLLAMA_MODEL || 'llama3.1',
     llmApiKey: '',
-    ttsProvider: process.env.AI_VIDEO_TTS_PROVIDER || 'VOICEBOX',
+    ttsProvider: process.env.AI_VIDEO_TTS_PROVIDER || 'EDGE_NEURAL_TTS',
     voiceboxUrl: process.env.VOICEBOX_URL || 'http://127.0.0.1:8000',
     indicF5Url: process.env.INDICF5_URL || '',
     maya2Url: process.env.MAYA2_URL || '',
@@ -52,9 +77,6 @@ const DEFAULTS = {
 function dbKey(field) {
     return `ai_video_${field}`;
 }
-/**
- * Load full provider config (server-side only; decrypts secrets)
- */
 async function getProviderConfig() {
     const result = { ...DEFAULTS };
     try {
@@ -74,9 +96,6 @@ async function getProviderConfig() {
     }
     return result;
 }
-/**
- * Safe sanitized config for admin UI (never exposes raw API keys)
- */
 async function getSafeProviderConfigForClient() {
     const cfg = await getProviderConfig();
     return {
@@ -97,16 +116,12 @@ async function getSafeProviderConfigForClient() {
         hasGpuApiKey: Boolean(cfg.gpuApiKey),
     };
 }
-/**
- * Save provider config securely into WebsiteSetting
- */
 async function updateProviderConfig(input) {
     for (const k of SETTING_KEYS) {
         const raw = input[k];
         if (raw === undefined)
             continue;
         const trimmed = String(raw).trim();
-        // Do not overwrite secret with empty placeholder unless explicitly clearing
         if (SECRET_KEYS.has(k) && trimmed === '********')
             continue;
         const storedValue = SECRET_KEYS.has(k) && trimmed ? (0, encryptionService_js_1.encryptToken)(trimmed) : trimmed;
@@ -119,31 +134,26 @@ async function updateProviderConfig(input) {
 }
 async function pingHttp(url, timeoutMs = 2500) {
     if (!url)
-        return { reachable: false, detail: 'URL રૂપરેખાંકિત નથી (Not configured)' };
+        return { reachable: false, detail: 'URL રૂપરેખાંકિત નથી' };
     try {
         const res = await axios_1.default.get(url, { timeout: timeoutMs, validateStatus: () => true });
-        return {
-            reachable: res.status < 500,
-            detail: `HTTP ${res.status}`,
-        };
+        return { reachable: res.status < 500, detail: `HTTP ${res.status}` };
     }
     catch (err) {
         return { reachable: false, detail: err.code || err.message || 'Unreachable' };
     }
 }
 async function checkFfmpegAvailable() {
+    const bin = getFfmpegPath();
     try {
-        const { stdout } = await execFileAsync('ffmpeg', ['-version'], { timeout: 3000 });
+        const { stdout } = await execFileAsync(bin, ['-version'], { timeout: 5000 });
         const firstLine = stdout.split('\n')[0]?.trim();
-        return { available: true, version: firstLine };
+        return { available: true, path: bin, version: firstLine };
     }
     catch {
         return { available: false };
     }
 }
-/**
- * Check real availability & health of configured AI, TTS, and Video providers
- */
 async function checkProvidersHealth() {
     const cfg = await getProviderConfig();
     const [ollama, voicebox, indicF5, maya2, localTts, musetalk, gpuRender, ffmpeg, geminiRow] = await Promise.all([
@@ -165,6 +175,12 @@ async function checkProvidersHealth() {
             factualFormatter: { available: true, detail: 'Built-in deterministic Gujarati broadcast formatter' },
         },
         tts: {
+            edgeNeuralTts: {
+                available: true,
+                gujaratiSupported: true,
+                voices: ['gu-IN-DhwaniNeural (Anaya)', 'gu-IN-NiranjanNeural (Dhruv)'],
+                detail: 'Free Built-in Gujarati Neural TTS Active',
+            },
             voicebox: { available: voicebox.reachable, url: cfg.voiceboxUrl, gujaratiSupported: false, detail: voicebox.detail },
             indicF5: { available: indicF5.reachable, url: cfg.indicF5Url, gujaratiSupported: true, detail: indicF5.detail },
             maya2: { available: maya2.reachable, url: cfg.maya2Url, gujaratiSupported: true, detail: maya2.detail },
@@ -172,7 +188,7 @@ async function checkProvidersHealth() {
             externalApi: { available: Boolean(cfg.ttsApiUrl), url: cfg.ttsApiUrl, gujaratiSupported: true },
         },
         video: {
-            ffmpeg: { available: ffmpeg.available, version: ffmpeg.version || 'Not installed on host' },
+            ffmpeg: { available: ffmpeg.available, version: ffmpeg.version || 'Not installed', path: ffmpeg.path },
             musetalk: { available: musetalk.reachable, url: cfg.musetalkUrl, detail: musetalk.detail },
             gpuRender: { available: gpuRender.reachable, url: cfg.gpuRenderUrl, detail: gpuRender.detail },
         },

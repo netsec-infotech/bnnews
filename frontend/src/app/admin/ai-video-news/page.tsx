@@ -30,6 +30,7 @@ import {
 import api from '../../../lib/api';
 import { getMediaUrl } from '../../../lib/media';
 import StudioPreviewPlayer from '../../../components/admin/aiVideo/StudioPreviewPlayer';
+import TimelineEditor from '../../../components/admin/aiVideo/TimelineEditor';
 import {
   AiAnchor,
   AiAnchorMode,
@@ -330,10 +331,10 @@ export default function AiVideoNewsStudioPage() {
       await handleSaveProjectEdits();
       const res = await api.post('/ai-video-news/generate-video', {
         projectId: activeProject.id,
-        step: 'VIDEO_RENDER',
+        step: activeProject.audioUrl ? 'VIDEO_RENDER' : 'FULL_PIPELINE',
       });
       if (res.data?.success) {
-        setSuccessBanner('વિડિયો રેન્ડરિંગ કતારમાં શરૂ થઈ ગયું છે. Processing Queue માં સ્થિતિ જુઓ.');
+        setSuccessBanner('સંપૂર્ણ AI વિડિયો (Intro + Gujarati Voice + Lip-Sync + News Footage + Subtitles + QC) રેન્ડરિંગ શરૂ થઈ ગયું છે!');
         loadAll();
       }
     } catch (err: any) {
@@ -1114,15 +1115,44 @@ export default function AiVideoNewsStudioPage() {
             )}
           </div>
 
-          {/* Right Live Studio Preview Panel */}
-          <div className="lg:col-span-5">
+          {/* Right Live Studio Preview & 12-Step QC Panel */}
+          <div className="lg:col-span-5 space-y-4">
             {activeProject ? (
-              <StudioPreviewPlayer project={activeProject} />
+              <>
+                <StudioPreviewPlayer project={activeProject} />
+
+                {/* QC Verification Report */}
+                {activeProject.qcReportJson && (
+                  <div className={`border rounded-xl p-3.5 text-xs space-y-2 ${activeProject.qcReportJson.passed ? 'bg-emerald-50 border-emerald-200' : 'bg-red-50 border-red-200'}`}>
+                    <div className="flex items-center justify-between font-bold">
+                      <span className={activeProject.qcReportJson.passed ? 'text-emerald-800' : 'text-red-800'}>
+                        {activeProject.qcReportJson.passed ? '✅ Quality Control: ALL PASS' : '❌ Quality Control: FAILED'}
+                      </span>
+                      <span className="font-mono text-[10px] text-gray-600">
+                        {activeProject.qcReportJson.width}x{activeProject.qcReportJson.height} · {activeProject.qcReportJson.durationSec}s · {(activeProject.qcReportJson.fileSizeBytes / 1024 / 1024).toFixed(2)} MB
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[10px]">
+                      {Object.entries(activeProject.qcReportJson.checks || {}).map(([k, v]) => (
+                        <div key={k} className={`px-2 py-1 rounded font-bold ${v === 'PASS' ? 'bg-white text-emerald-700' : 'bg-white text-red-700'}`}>
+                          {k}: {v}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* 5-Track Row-Based Timeline Editor */}
+                <TimelineEditor
+                  project={activeProject}
+                  onChange={(updated) => setActiveProject(updated)}
+                />
+              </>
             ) : (
               <div className="bg-[#171F50] text-white rounded-xl p-6 text-center space-y-3">
                 <img src="/anchors/anaya.jpg" alt="Anaya" className="w-full aspect-video object-cover rounded-lg opacity-90" />
                 <p className="text-xs text-blue-200">
-                  સમાચાર પસંદ કરીને સ્ક્રિપ્ટ જનરેટ કરો એટલે અહીં લાઇવ ન્યૂઝરૂમ સ્ટુડિયો પ્રિવ્યૂ દેખાશે.
+                  સમાચાર પસંદ કરીને સ્ક્રિપ્ટ જનરેટ કરો એટલે અહીં લાઇવ ન્યૂઝરૂમ સ્ટુડિયો પ્રિવ્યૂ અને 5-ટ્રેક ટાઇમલાઇન દેખાશે.
                 </p>
               </div>
             )}
@@ -1434,10 +1464,11 @@ export default function AiVideoNewsStudioPage() {
               <div>
                 <label className="font-bold text-gray-700">TTS Provider</label>
                 <select
-                  value={providerConfig.ttsProvider || 'VOICEBOX'}
+                  value={providerConfig.ttsProvider || 'EDGE_NEURAL_TTS'}
                   onChange={(e) => setProviderConfig({ ...providerConfig, ttsProvider: e.target.value })}
                   className="w-full mt-1 px-3 py-2 border rounded-lg bg-white"
                 >
+                  <option value="EDGE_NEURAL_TTS">Free Gujarati Neural TTS (Anaya / Dhruv)</option>
                   <option value="INDIGF5">IndicF5 (Gujarati)</option>
                   <option value="MAYA2">Maya 2 Native</option>
                   <option value="LOCAL_TTS">Local Gujarati TTS</option>

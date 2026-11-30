@@ -23,7 +23,6 @@ export async function enqueueVideoRenderJob(projectId: string, step: 'AUDIO' | '
     data: { status: AiVideoJobStatus.VIDEO_PROCESSING, progress: 15, errorMessage: null },
   });
 
-  // Run asynchronously without blocking HTTP request
   setImmediate(() => {
     processVideoJob(job.id, projectId, step).catch((err) => {
       console.error('AI Video Job background error:', err);
@@ -39,6 +38,20 @@ async function isCancelled(jobId: string): Promise<boolean> {
   return row?.status === AiVideoJobStatus.CANCELLED;
 }
 
+async function appendLog(projectId: string, stepLabel: string, status: 'OK' | 'WARN' | 'ERR', detail: string) {
+  try {
+    const p = await prisma.aiVideoProject.findUnique({ where: { id: projectId }, select: { generationLogsJson: true } });
+    const logs = Array.isArray(p?.generationLogsJson) ? [...(p.generationLogsJson as any[])] : [];
+    logs.push({ ts: new Date().toISOString(), step: stepLabel, status, detail });
+    await prisma.aiVideoProject.update({
+      where: { id: projectId },
+      data: { generationLogsJson: logs as any },
+    });
+  } catch {
+    // non-fatal
+  }
+}
+
 async function processVideoJob(jobId: string, projectId: string, step: string) {
   try {
     await ensurePermanentAnchorsAndVoices();
@@ -48,14 +61,21 @@ async function processVideoJob(jobId: string, projectId: string, step: string) {
     });
     if (!project) throw new Error('પ્રોજેક્ટ મળ્યો નથી');
 
+    let articleImageUrl: string | null = null;
+    if (project.newsId) {
+      const news = await prisma.news.findUnique({ where: { id: project.newsId }, select: { featuredImage: true } });
+      articleImageUrl = news?.featuredImage || null;
+    }
+
     if (await isCancelled(jobId)) return;
 
     const fullNarration = [project.introGu, project.scriptGu, project.closingGu].filter(Boolean).join(' ');
     let audioUrl = project.audioUrl;
     let durationSec = project.audioDurationSec || project.targetDurationSec || 60;
 
-    // Step 1: Generate Audio if needed and not already uploaded/generated
-    if ((step === 'AUDIO' || step === 'FULL_PIPELINE') && !audioUrl) {
+    // STEP 4: Anchor Gujarati Audio Generation
+    if ((step === 'AUDIO' || step === 'FULL_PIPELINE' || !audioUrl) && !audioUrl) {
+      await appendLog(projectId, 'STEP 4 — ANCHOR AUDIO', 'OK', 'ગુજરાતી વોઇસ જનરેશન શરૂ થઈ રહ્યું છે...');
       await prisma.aiVideoJob.update({ where: { id: jobId }, data: { progress: 30 } });
       await prisma.aiVideoProject.update({ where: { id: projectId }, data: { progress: 30 } });
 
@@ -72,11 +92,13 @@ async function processVideoJob(jobId: string, projectId: string, step: string) {
       });
 
       if (!tts.success || !tts.audioUrl) {
+        await appendLog(projectId, 'STEP 4 — ANCHOR AUDIO', 'ERR', tts.message);
         throw new Error(tts.message);
       }
 
       audioUrl = tts.audioUrl;
       durationSec = tts.durationSec || durationSec;
+      await appendLog(projectId, 'STEP 4 — ANCHOR AUDIO', 'OK', `${tts.providerUsed} (${durationSec}s)`);
 
       await prisma.aiVideoProject.update({
         where: { id: projectId },
@@ -84,7 +106,7 @@ async function processVideoJob(jobId: string, projectId: string, step: string) {
           audioUrl,
           audioDurationSec: durationSec,
           status: AiVideoJobStatus.AUDIO_GENERATED,
-          progress: 50,
+          progress: 45,
         },
       });
     }
@@ -99,27 +121,30 @@ async function processVideoJob(jobId: string, projectId: string, step: string) {
 
     if (await isCancelled(jobId)) return;
 
-    // Step 2: Generate Gujarati Subtitles (.srt + JSON)
-    await prisma.aiVideoJob.update({ where: { id: jobId }, data: { progress: 65 } });
-    await prisma.aiVideoProject.update({ where: { id: projectId }, data: { status: AiVideoJobStatus.RENDERING, progress: 65 } });
+    // STEP 8: Gujarati Subtitles
+    await prisma.aiVideoJob.update({ where: { id: jobId }, data: { progress: 60 } });
+    await prisma.aiVideoProject.update({ where: { id: projectId }, data: { status: AiVideoJobStatus.RENDERING, progress: 60 } });
 
-    const cues = Array.isArray(project.subtitlesJson) && (project.subtitlesJson as any[]).length > 0
-      ? (project.subtitlesJson as any[])
-      : generateGujaratiSubtitles(fullNarration, durationSec);
+    const cues =
+      Array.isArray(project.subtitlesJson) && (project.subtitlesJson as any[]).length > 0
+        ? (project.subtitlesJson as any[])
+        : generateGujaratiSubtitles(fullNarration, durationSec);
     const srtUrl = saveSrtFile(projectId, cues);
+    await appendLog(projectId, 'STEP 8 — SUBTITLES', 'OK', `${cues.length} ગુજરાતી સબટાઇટલ ક્યૂ તૈયાર`);
 
     await prisma.aiVideoProject.update({
       where: { id: projectId },
       data: {
         subtitlesJson: cues as any,
         subtitleSrtUrl: srtUrl,
-        progress: 75,
+        progress: 70,
       },
     });
 
     if (await isCancelled(jobId)) return;
 
-    // Step 3: Render MP4 Video
+    // STEP 5-12: Lip-Sync + News Footage + Assembly + Audio Mixing + Quality Control
+    await appendLog(projectId, 'STEP 9 — VIDEO ASSEMBLY', 'OK', 'Intro, Anchor Lip-Sync, B-Roll, Audio Mix અને Subtitles એસેમ્બલ થઈ રહ્યા છે...');
     const anchorImg =
       project.anchor?.avatarUrl ||
       (project.anchorMode === 'DHRUV' ? '/uploads/anchors/dhruv.jpg' : '/uploads/anchors/anaya.jpg');
@@ -127,23 +152,34 @@ async function processVideoJob(jobId: string, projectId: string, step: string) {
     const subStyle = (project.subtitleStyle as any) || {};
     const render = await renderAiNewsVideo({
       projectId,
+      headlineGu: project.headlineGu,
+      breakingHeadlineGu: project.breakingHeadlineGu,
       anchorImageUrl: anchorImg,
       audioUrl,
       subtitleSrtUrl: srtUrl,
+      articleImageUrl,
+      storyboard: (project.storyboardJson as any[]) || [],
       format: project.format,
       durationSec,
       burnInSubtitles: subStyle.burnIn !== false,
+      bgMusicEnabled: project.bgMusicEnabled !== false,
     });
 
     if (!render.success) {
+      await appendLog(projectId, 'STEP 11 — QUALITY CHECK', 'ERR', render.message);
       throw new Error(render.message);
     }
+
+    await appendLog(projectId, 'STEP 11 — QUALITY CHECK', 'OK', render.message);
 
     await prisma.aiVideoProject.update({
       where: { id: projectId },
       data: {
         videoUrl: render.videoUrl,
         thumbnailUrl: render.thumbnailUrl || project.thumbnailUrl || anchorImg,
+        lipSyncProvider: render.lipSyncProvider || 'FFMPEG_AUDIO_REACTIVE_ANCHOR',
+        qcReportJson: (render.qcReport as any) || null,
+        audioDurationSec: render.qcReport?.durationSec ? Math.round(render.qcReport.durationSec) : durationSec,
         status: AiVideoJobStatus.READY_FOR_REVIEW,
         progress: 100,
         errorMessage: null,
@@ -155,11 +191,13 @@ async function processVideoJob(jobId: string, projectId: string, step: string) {
       data: {
         status: AiVideoJobStatus.READY_FOR_REVIEW,
         progress: 100,
+        metadata: (render.qcReport as any) || undefined,
         completedAt: new Date(),
       },
     });
   } catch (err: any) {
     const msg = err?.message || 'વિડિયો પ્રોસેસિંગમાં ભૂલ આવી';
+    await appendLog(projectId, 'PIPELINE_ERROR', 'ERR', msg);
     await prisma.aiVideoProject.update({
       where: { id: projectId },
       data: { status: AiVideoJobStatus.FAILED, errorMessage: msg },

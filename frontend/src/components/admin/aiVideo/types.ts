@@ -92,6 +92,29 @@ export interface AiVideoProject {
   subtitleSrtUrl?: string | null;
   subtitlesJson?: SubtitleCue[];
   visualsJson?: Array<{ type: string; description: string; sourceType: string; url?: string; approved?: boolean }>;
+  storyboardJson?: Array<{ id: string; type: string; title: string; durationSec: number; script?: string; caption?: string }>;
+  timelineTracksJson?: {
+    anchor?: Array<{ id: string; label: string; startSec: number; durationSec: number }>;
+    video?: Array<{ id: string; label: string; startSec: number; durationSec: number }>;
+    audio?: Array<{ id: string; label: string; startSec: number; durationSec: number }>;
+    captions?: Array<{ id: string; label: string; startSec: number; durationSec: number }>;
+    graphics?: Array<{ id: string; label: string; startSec: number; durationSec: number }>;
+  };
+  qcReportJson?: {
+    passed: boolean;
+    fileSizeBytes: number;
+    durationSec: number;
+    width: number;
+    height: number;
+    videoCodec: string;
+    audioCodec: string;
+    meanVolumeDb: number | null;
+    checks: Record<string, 'PASS' | 'FAIL'>;
+    errors: string[];
+  };
+  generationLogsJson?: Array<{ ts: string; step: string; status: string; detail: string }>;
+  lipSyncProvider?: string | null;
+  bgMusicEnabled?: boolean;
   socialCaption?: string | null;
   socialHashtags?: string | null;
   socialDescription?: string | null;

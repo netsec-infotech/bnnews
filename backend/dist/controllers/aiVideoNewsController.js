@@ -165,7 +165,40 @@ async function handleGenerateScript(req, res, next) {
         const anchorSlug = anchorMode === 'DHRUV' ? 'dhruv' : 'anaya';
         const anchor = await prisma_js_1.prisma.aiAnchor.findUnique({ where: { slug: anchorSlug } });
         const fullText = [generated.introGu, generated.scriptGu, generated.closingGu].join(' ');
-        const subtitles = (0, subtitleService_js_1.generateGujaratiSubtitles)(fullText, Number(targetDurationSec) || 60);
+        const dur = Number(targetDurationSec) || 60;
+        const subtitles = (0, subtitleService_js_1.generateGujaratiSubtitles)(fullText, dur);
+        const storyboard = [
+            { id: 'seg_intro', type: 'INTRO', title: 'BN News Intro', durationSec: 3.5, caption: 'BN NEWS ગુજરાતી' },
+            { id: 'seg_anchor_1', type: 'ANCHOR', title: 'Anchor Introduction', durationSec: Math.round(dur * 0.3), script: generated.introGu },
+            { id: 'seg_broll_1', type: 'NEWS_VIDEO', title: 'News Highlight Footage', durationSec: Math.round(dur * 0.35), caption: generated.headlineGu },
+            { id: 'seg_anchor_2', type: 'ANCHOR', title: 'Anchor Explanation & Closing', durationSec: Math.round(dur * 0.35), script: `${generated.scriptGu} ${generated.closingGu}` },
+            { id: 'seg_outro', type: 'OUTRO', title: 'BN News Outro', durationSec: 3, caption: 'Subscribe & Stay Updated' },
+        ];
+        const timelineTracks = {
+            anchor: [
+                { id: 'a_intro', label: 'INTRO', startSec: 0, durationSec: 3.5 },
+                { id: 'a_1', label: 'ANCHOR 1', startSec: 3.5, durationSec: Math.round(dur * 0.3) },
+                { id: 'a_2', label: 'ANCHOR 2', startSec: 3.5 + Math.round(dur * 0.65), durationSec: Math.round(dur * 0.35) },
+                { id: 'a_outro', label: 'ENDING', startSec: 3.5 + dur, durationSec: 3 },
+            ],
+            video: [
+                { id: 'v_1', label: 'NEWS CLIP 1', startSec: 3.5 + Math.round(dur * 0.3), durationSec: Math.round(dur * 0.35) },
+            ],
+            audio: [
+                { id: 'au_voice', label: 'GUJARATI VOICE', startSec: 3.5, durationSec: dur },
+                { id: 'au_bgm', label: 'NEWS BGM (10%)', startSec: 0, durationSec: dur + 6.5 },
+            ],
+            captions: subtitles.slice(0, 6).map((c) => ({
+                id: `cap_${c.index}`,
+                label: c.text.slice(0, 26),
+                startSec: c.startSec,
+                durationSec: Number((c.endSec - c.startSec).toFixed(1)),
+            })),
+            graphics: [
+                { id: 'g_logo', label: 'BN NEWS BUG', startSec: 0, durationSec: dur + 6.5 },
+                { id: 'g_ticker', label: 'BREAKING TICKER', startSec: 3.5, durationSec: dur },
+            ],
+        };
         const project = await prisma_js_1.prisma.aiVideoProject.create({
             data: {
                 newsId: newsId || null,
@@ -187,10 +220,13 @@ async function handleGenerateScript(req, res, next) {
                 anchorMode: anchorMode,
                 anchorId: anchor?.id || null,
                 format: format,
-                targetDurationSec: Number(targetDurationSec) || 60,
+                targetDurationSec: dur,
                 thumbnailUrl: anchor?.avatarUrl || '/uploads/anchors/anaya.jpg',
                 subtitlesJson: subtitles,
                 visualsJson: generated.suggestedVisuals,
+                storyboardJson: storyboard,
+                timelineTracksJson: timelineTracks,
+                bgMusicEnabled: true,
                 subtitleStyle: {
                     fontFamily: 'Noto Sans Gujarati',
                     fontSize: 20,
@@ -420,6 +456,9 @@ async function updateProject(req, res, next) {
                 ...(body.subtitlesJson !== undefined && { subtitlesJson: body.subtitlesJson }),
                 ...(body.visualsJson !== undefined && { visualsJson: body.visualsJson }),
                 ...(body.timelineJson !== undefined && { timelineJson: body.timelineJson }),
+                ...(body.storyboardJson !== undefined && { storyboardJson: body.storyboardJson }),
+                ...(body.timelineTracksJson !== undefined && { timelineTracksJson: body.timelineTracksJson }),
+                ...(body.bgMusicEnabled !== undefined && { bgMusicEnabled: Boolean(body.bgMusicEnabled) }),
                 ...(body.socialCaption !== undefined && { socialCaption: body.socialCaption }),
                 ...(body.socialHashtags !== undefined && { socialHashtags: body.socialHashtags }),
                 ...(body.socialDescription !== undefined && { socialDescription: body.socialDescription }),

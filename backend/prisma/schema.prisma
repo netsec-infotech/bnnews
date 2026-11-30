@@ -875,6 +875,12 @@ model AiVideoProject {
   subtitlesJson       Json?            @map("subtitles_json")
   visualsJson         Json?            @map("visuals_json")
   timelineJson        Json?            @map("timeline_json")
+  storyboardJson      Json?            @map("storyboard_json")
+  timelineTracksJson  Json?            @map("timeline_tracks_json")
+  qcReportJson        Json?            @map("qc_report_json")
+  generationLogsJson  Json?            @map("generation_logs_json")
+  lipSyncProvider     String?          @map("lip_sync_provider")
+  bgMusicEnabled      Boolean          @default(true) @map("bg_music_enabled")
 
   // Social Metadata
   socialCaption       String?          @db.Text @map("social_caption")
