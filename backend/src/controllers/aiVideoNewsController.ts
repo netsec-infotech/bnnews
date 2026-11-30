@@ -789,32 +789,35 @@ export async function testGoogleVideoGeneration(req: AuthenticatedRequest, res: 
   try {
     const testDir = path.join(process.cwd(), 'uploads', 'ai-tmp');
     if (!fs.existsSync(testDir)) fs.mkdirSync(testDir, { recursive: true });
-    const outPath = path.join(testDir, `veo_test_${Date.now()}.mp4`);
+    const outPath = path.join(testDir, `google_video_test_${Date.now()}.mp4`);
+    const testPrompt =
+      req.body.prompt ||
+      'Generate an 8-second professional television news background video. Modern blue newsroom. Professional broadcast lighting. Camera movement. Realistic video footage. 16:9 aspect ratio. High-quality television broadcast style. Do not generate a slideshow. Do not generate a static image. Do not generate an animated photograph.';
     const result = await generateGoogleVeoClip({
-      prompt: buildVeoNewsFootagePrompt(
-        req.body.headline || 'ગુજરાતમાં આધુનિક વિકાસ પ્રોજેક્ટનું લોકાર્પણ',
-        'ગુજરાત',
-        req.body.content || 'Modern city infrastructure and clean newsroom visuals.'
-      ),
+      prompt: testPrompt,
       aspectRatio: '16:9',
-      durationSeconds: 4,
+      durationSeconds: 8,
       outVideoPath: outPath,
     });
     if (!result.success) {
       res.status(400).json(result);
       return;
     }
-    const pubName = `veo_test_${Date.now()}.mp4`;
+    const pubName = `google_video_test_${Date.now()}.mp4`;
     const pubDir = path.join(process.cwd(), 'uploads', 'ai-videos');
     if (!fs.existsSync(pubDir)) fs.mkdirSync(pubDir, { recursive: true });
     fs.renameSync(outPath, path.join(pubDir, pubName));
     res.json({
       success: true,
       provider: 'google',
+      apiType: result.apiType,
+      apiMethod: result.apiMethod,
       model: result.model,
       operationId: result.operationId,
+      durationSec: result.durationSec,
+      hasAudio: result.hasAudio,
       videoUrl: `/uploads/ai-videos/${pubName}`,
-      message: `Google Veo (${result.model}) ટેસ્ટ વિડિયો સફળતાપૂર્વક જનરેટ થયો!`,
+      message: `Google Video AI (${result.model}) ટેસ્ટ વિડિયો સફળતાપૂર્વક જનરેટ થયો!`,
     });
   } catch (err) {
     next(err);

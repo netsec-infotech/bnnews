@@ -1489,7 +1489,15 @@ export default function AiVideoNewsStudioPage() {
                 <label className="font-bold text-gray-700">API Type</label>
                 <select
                   value={providerConfig.googleApiType || 'GEMINI_API'}
-                  onChange={(e) => setProviderConfig({ ...providerConfig, googleApiType: e.target.value })}
+                  onChange={(e) => {
+                    const nextType = e.target.value;
+                    setProviderConfig({
+                      ...providerConfig,
+                      googleApiType: nextType,
+                      googleVideoModel: nextType === 'VERTEX_AI' ? 'veo-3.1-generate-001' : 'gemini-omni-1.2-flash',
+                      googleFallbackModel: nextType === 'VERTEX_AI' ? 'veo-3.1-fast-generate-001' : 'gemini-omni-1.1-flash',
+                    });
+                  }}
                   className="w-full mt-1 px-3 py-2 border rounded-lg bg-white"
                 >
                   <option value="GEMINI_API">Gemini API (API Key)</option>
@@ -1510,24 +1518,56 @@ export default function AiVideoNewsStudioPage() {
               <div>
                 <label className="font-bold text-gray-700">Video Model</label>
                 <select
-                  value={providerConfig.googleVideoModel || 'veo-3.1-generate-preview'}
+                  value={providerConfig.googleVideoModel || (providerConfig.googleApiType === 'VERTEX_AI' ? 'veo-3.1-generate-001' : 'gemini-omni-1.2-flash')}
                   onChange={(e) => setProviderConfig({ ...providerConfig, googleVideoModel: e.target.value })}
                   className="w-full mt-1 px-3 py-2 border rounded-lg bg-white"
                 >
-                  <option value="veo-3.1-generate-preview">Veo 3.1 Generate (veo-3.1-generate-preview)</option>
-                  <option value="veo-3.1-fast-generate-preview">Veo 3.1 Fast (veo-3.1-fast-generate-preview)</option>
-                  <option value="veo-3.0-generate-001">Veo 3.0 (veo-3.0-generate-001)</option>
-                  <option value="veo-3.0-fast-generate-001">Veo 3.0 Fast (veo-3.0-fast-generate-001)</option>
-                  <option value="veo-2.0-generate-001">Veo 2.0 (veo-2.0-generate-001)</option>
+                  {googleValidation?.availableModels?.length ? (
+                    googleValidation.availableModels.map((m: any) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name} ({m.id} • {m.apiMethod})
+                      </option>
+                    ))
+                  ) : providerConfig.googleApiType === 'VERTEX_AI' ? (
+                    <>
+                      <option value="veo-3.1-generate-001">Veo 3.1 Standard (veo-3.1-generate-001)</option>
+                      <option value="veo-3.1-fast-generate-001">Veo 3.1 Fast (veo-3.1-fast-generate-001)</option>
+                      <option value="veo-3.1-lite-generate-001">Veo 3.1 Lite (veo-3.1-lite-generate-001)</option>
+                    </>
+                  ) : (
+                    <>
+                      <option value="gemini-omni-1.2-flash">Gemini Omni 1.2 Flash (gemini-omni-1.2-flash)</option>
+                      <option value="gemini-omni-1.1-flash">Gemini Omni 1.1 Flash (gemini-omni-1.1-flash)</option>
+                      <option value="gemini-omni-flash-preview">Gemini Omni Flash Preview (gemini-omni-flash-preview)</option>
+                    </>
+                  )}
                 </select>
               </div>
               <div>
                 <label className="font-bold text-gray-700">Fallback Video Model</label>
-                <input
-                  value={providerConfig.googleFallbackModel || 'veo-3.1-fast-generate-preview'}
+                <select
+                  value={providerConfig.googleFallbackModel || (providerConfig.googleApiType === 'VERTEX_AI' ? 'veo-3.1-fast-generate-001' : 'gemini-omni-1.1-flash')}
                   onChange={(e) => setProviderConfig({ ...providerConfig, googleFallbackModel: e.target.value })}
                   className="w-full mt-1 px-3 py-2 border rounded-lg bg-white"
-                />
+                >
+                  {googleValidation?.availableModels?.length ? (
+                    googleValidation.availableModels.map((m: any) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name} ({m.id})
+                      </option>
+                    ))
+                  ) : providerConfig.googleApiType === 'VERTEX_AI' ? (
+                    <>
+                      <option value="veo-3.1-fast-generate-001">Veo 3.1 Fast (veo-3.1-fast-generate-001)</option>
+                      <option value="veo-3.1-lite-generate-001">Veo 3.1 Lite (veo-3.1-lite-generate-001)</option>
+                    </>
+                  ) : (
+                    <>
+                      <option value="gemini-omni-1.1-flash">Gemini Omni 1.1 Flash (gemini-omni-1.1-flash)</option>
+                      <option value="gemini-omni-flash-preview">Gemini Omni Flash Preview (gemini-omni-flash-preview)</option>
+                    </>
+                  )}
+                </select>
               </div>
               <div>
                 <label className="font-bold text-gray-700">Resolution & Duration</label>
@@ -1688,7 +1728,7 @@ export default function AiVideoNewsStudioPage() {
                 }}
                 className="px-4 py-2.5 bg-[#202A72] text-white rounded-lg text-xs font-bold disabled:opacity-50"
               >
-                {testingGoogle ? 'ચકાસણી...' : 'Test Google Connection'}
+                {testingGoogle ? 'ચકાસણી...' : 'Test Google Video AI (Discover Models)'}
               </button>
 
               <button
@@ -1702,8 +1742,11 @@ export default function AiVideoNewsStudioPage() {
                     setSuccessBanner(r.data?.message || 'Test Video Generated!');
                   } catch (err: any) {
                     const d = err.response?.data;
+                    const causes = Array.isArray(d?.possibleCauses) && d.possibleCauses.length
+                      ? ` | Causes: ${d.possibleCauses.join('; ')}`
+                      : '';
                     setErrorBanner(
-                      d?.errorCode ? `[${d.errorCode}] (${d.model}): ${d.errorMessage}` : d?.message || 'Test Video Generation Failed'
+                      d?.errorCode ? `[${d.errorCode}] (${d.model} • ${d.apiMethod || d.apiType || 'google'}): ${d.errorMessage}${causes}` : d?.message || 'Test Video Generation Failed'
                     );
                   } finally {
                     setTestingGoogleVideo(false);
@@ -1711,20 +1754,34 @@ export default function AiVideoNewsStudioPage() {
                 }}
                 className="px-4 py-2.5 bg-[#ED1C2E] text-white rounded-lg text-xs font-bold disabled:opacity-50"
               >
-                {testingGoogleVideo ? 'Generating Veo Clip...' : 'Test Video Generation'}
+                {testingGoogleVideo ? 'Generating Video Clip...' : 'Test Video Generation'}
               </button>
             </div>
 
             {googleValidation && (
               <div className={`p-3 rounded-lg border text-xs space-y-1 ${googleValidation.connected ? 'bg-emerald-50 border-emerald-200' : 'bg-red-50 border-red-200'}`}>
                 <p className="font-bold">
-                  Google AI Connection: {googleValidation.connected ? '🟢 CONNECTED' : '🔴 NOT CONNECTED'}
+                  Google AI Connection: {googleValidation.connected ? '🟢 CONNECTED' : '🔴 NOT CONNECTED'} ({googleValidation.apiType})
                 </p>
                 <p>Selected Model: <strong>{googleValidation.selectedModel}</strong> ({googleValidation.modelAvailable ? 'AVAILABLE' : 'UNAVAILABLE'})</p>
                 <p>Native Audio: {googleValidation.nativeAudioSupported ? 'SUPPORTED' : 'NOT SUPPORTED'} | Reference Images: {googleValidation.referenceImageSupported ? 'SUPPORTED' : 'NO'}</p>
-                <p>Available Veo Models: {googleValidation.availableVideoModels?.length ? googleValidation.availableVideoModels.join(', ') : 'None found on this key'}</p>
+                <p>
+                  Discovered Models:{' '}
+                  {googleValidation.availableModels?.length
+                    ? googleValidation.availableModels.map((m: any) => `${m.id} [${m.apiMethod}]`).join(', ')
+                    : googleValidation.availableVideoModels?.length
+                      ? googleValidation.availableVideoModels.join(', ')
+                      : 'None found on this key'}
+                </p>
                 {googleValidation.errorMessage && (
                   <p className="text-red-700 font-semibold">[{googleValidation.errorCode}] {googleValidation.errorMessage}</p>
+                )}
+                {Array.isArray(googleValidation.possibleCauses) && googleValidation.possibleCauses.length > 0 && (
+                  <ul className="list-disc pl-4 text-red-700">
+                    {googleValidation.possibleCauses.map((c: string, idx: number) => (
+                      <li key={idx}>{c}</li>
+                    ))}
+                  </ul>
                 )}
               </div>
             )}

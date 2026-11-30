@@ -768,18 +768,20 @@ async function testGoogleVideoGeneration(req, res, next) {
         const testDir = path_1.default.join(process.cwd(), 'uploads', 'ai-tmp');
         if (!fs_1.default.existsSync(testDir))
             fs_1.default.mkdirSync(testDir, { recursive: true });
-        const outPath = path_1.default.join(testDir, `veo_test_${Date.now()}.mp4`);
+        const outPath = path_1.default.join(testDir, `google_video_test_${Date.now()}.mp4`);
+        const testPrompt = req.body.prompt ||
+            'Generate an 8-second professional television news background video. Modern blue newsroom. Professional broadcast lighting. Camera movement. Realistic video footage. 16:9 aspect ratio. High-quality television broadcast style. Do not generate a slideshow. Do not generate a static image. Do not generate an animated photograph.';
         const result = await (0, googleVideoService_js_1.generateGoogleVeoClip)({
-            prompt: (0, googleVideoService_js_1.buildVeoNewsFootagePrompt)(req.body.headline || 'ગુજરાતમાં આધુનિક વિકાસ પ્રોજેક્ટનું લોકાર્પણ', 'ગુજરાત', req.body.content || 'Modern city infrastructure and clean newsroom visuals.'),
+            prompt: testPrompt,
             aspectRatio: '16:9',
-            durationSeconds: 4,
+            durationSeconds: 8,
             outVideoPath: outPath,
         });
         if (!result.success) {
             res.status(400).json(result);
             return;
         }
-        const pubName = `veo_test_${Date.now()}.mp4`;
+        const pubName = `google_video_test_${Date.now()}.mp4`;
         const pubDir = path_1.default.join(process.cwd(), 'uploads', 'ai-videos');
         if (!fs_1.default.existsSync(pubDir))
             fs_1.default.mkdirSync(pubDir, { recursive: true });
@@ -787,10 +789,14 @@ async function testGoogleVideoGeneration(req, res, next) {
         res.json({
             success: true,
             provider: 'google',
+            apiType: result.apiType,
+            apiMethod: result.apiMethod,
             model: result.model,
             operationId: result.operationId,
+            durationSec: result.durationSec,
+            hasAudio: result.hasAudio,
             videoUrl: `/uploads/ai-videos/${pubName}`,
-            message: `Google Veo (${result.model}) ટેસ્ટ વિડિયો સફળતાપૂર્વક જનરેટ થયો!`,
+            message: `Google Video AI (${result.model}) ટેસ્ટ વિડિયો સફળતાપૂર્વક જનરેટ થયો!`,
         });
     }
     catch (err) {
