@@ -35,7 +35,6 @@ exports.getConsultancyReports = getConsultancyReports;
 exports.exportConsultancyLeadsCsv = exportConsultancyLeadsCsv;
 const zod_1 = require("zod");
 const prisma_js_1 = require("../config/prisma.js");
-const client_1 = require("@prisma/client");
 const consultancyService_js_1 = require("../services/consultancyService.js");
 const enquirySchema = zod_1.z.object({
     fullName: zod_1.z.string().min(2, 'પૂરું નામ દાખલ કરો').max(120),
@@ -43,7 +42,17 @@ const enquirySchema = zod_1.z.object({
     email: zod_1.z.string().email('માન્ય ઈમેલ સરનામું દાખલ કરો'),
     cityState: zod_1.z.string().min(2, 'શહેર અને રાજ્ય દાખલ કરો').max(120),
     preferredLanguage: zod_1.z.string().optional().default('Gujarati'),
-    projectType: zod_1.z.nativeEnum(client_1.ConsultancyProjectType).default(client_1.ConsultancyProjectType.DIGITAL_NEWS_PORTAL),
+    projectType: zod_1.z
+        .enum([
+        'PRINT_NEWSPAPER',
+        'MAGAZINE_PERIODICAL',
+        'DIGITAL_NEWS_PORTAL',
+        'YOUTUBE_NEWS_CHANNEL',
+        'TELEVISION_NEWS_STUDIO',
+        'EXISTING_MEDIA_EXPANSION',
+        'OTHER',
+    ])
+        .default('DIGITAL_NEWS_PORTAL'),
     proposedName: zod_1.z.string().max(150).optional().nullable(),
     existingStatus: zod_1.z.string().max(120).optional().nullable(),
     servicesRequired: zod_1.z.array(zod_1.z.string()).min(1, 'ઓછામાં ઓછી એક સેવા પસંદ કરો'),
@@ -161,13 +170,13 @@ async function getConsultancyOverview(req, res, next) {
         await (0, consultancyService_js_1.ensureConsultancyServicesSeeded)();
         const [totalLeads, newLeads, totalClients, activeProjects, prgiCases, openTickets, paidSum, pendingInvoices, recentLeads, recentActivities,] = await Promise.all([
             prisma_js_1.prisma.consultancyLead.count(),
-            prisma_js_1.prisma.consultancyLead.count({ where: { status: client_1.ConsultancyLeadStatus.NEW } }),
+            prisma_js_1.prisma.consultancyLead.count({ where: { status: 'NEW' } }),
             prisma_js_1.prisma.consultancyClient.count({ where: { isActive: true } }),
             prisma_js_1.prisma.consultancyProject.count({ where: { status: { in: ['PLANNING', 'IN_PROGRESS'] } } }),
             prisma_js_1.prisma.pRGIAssistanceCase.count(),
             prisma_js_1.prisma.consultancySupportTicket.count({ where: { status: { in: ['OPEN', 'IN_PROGRESS'] } } }),
             prisma_js_1.prisma.consultancyPayment.aggregate({ _sum: { amount: true } }),
-            prisma_js_1.prisma.consultancyInvoice.count({ where: { status: client_1.InvoiceStatus.PENDING } }),
+            prisma_js_1.prisma.consultancyInvoice.count({ where: { status: 'PENDING' } }),
             prisma_js_1.prisma.consultancyLead.findMany({ orderBy: { createdAt: 'desc' }, take: 8 }),
             prisma_js_1.prisma.consultancyActivityLog.findMany({ orderBy: { createdAt: 'desc' }, take: 10 }),
         ]);
@@ -289,7 +298,7 @@ async function convertLeadToClient(req, res, next) {
         });
         await prisma_js_1.prisma.consultancyLead.update({
             where: { id },
-            data: { status: client_1.ConsultancyLeadStatus.CONVERTED },
+            data: { status: 'CONVERTED' },
         });
         await (0, consultancyService_js_1.logConsultancyActivity)({
             entityType: 'CLIENT',
@@ -425,7 +434,7 @@ async function createAdminMeeting(req, res, next) {
         if (leadId) {
             await prisma_js_1.prisma.consultancyLead.update({
                 where: { id: leadId },
-                data: { status: client_1.ConsultancyLeadStatus.CONSULTATION_SCHEDULED },
+                data: { status: 'CONSULTATION_SCHEDULED' },
             }).catch(() => { });
         }
         res.status(201).json({ success: true, data: meeting });
@@ -767,7 +776,7 @@ async function recordAdminPayment(req, res, next) {
         if (invoiceId) {
             await prisma_js_1.prisma.consultancyInvoice.update({
                 where: { id: invoiceId },
-                data: { status: client_1.InvoiceStatus.PAID },
+                data: { status: 'PAID' },
             }).catch(() => { });
         }
         res.status(201).json({ success: true, data: payment });

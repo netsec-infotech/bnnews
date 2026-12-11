@@ -2,12 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { prisma } from '../config/prisma.js';
 import { AuthenticatedRequest } from '../types/index.js';
-import {
-  ConsultancyLeadStatus,
-  ConsultancyProjectType,
-  PRGIWorkflowStage,
-  InvoiceStatus,
-} from '@prisma/client';
+import type { PRGIWorkflowStage } from '@prisma/client';
 import {
   ensureConsultancyServicesSeeded,
   generateCode,
@@ -20,7 +15,17 @@ const enquirySchema = z.object({
   email: z.string().email('માન્ય ઈમેલ સરનામું દાખલ કરો'),
   cityState: z.string().min(2, 'શહેર અને રાજ્ય દાખલ કરો').max(120),
   preferredLanguage: z.string().optional().default('Gujarati'),
-  projectType: z.nativeEnum(ConsultancyProjectType).default(ConsultancyProjectType.DIGITAL_NEWS_PORTAL),
+  projectType: z
+    .enum([
+      'PRINT_NEWSPAPER',
+      'MAGAZINE_PERIODICAL',
+      'DIGITAL_NEWS_PORTAL',
+      'YOUTUBE_NEWS_CHANNEL',
+      'TELEVISION_NEWS_STUDIO',
+      'EXISTING_MEDIA_EXPANSION',
+      'OTHER',
+    ])
+    .default('DIGITAL_NEWS_PORTAL'),
   proposedName: z.string().max(150).optional().nullable(),
   existingStatus: z.string().max(120).optional().nullable(),
   servicesRequired: z.array(z.string()).min(1, 'ઓછામાં ઓછી એક સેવા પસંદ કરો'),
@@ -157,13 +162,13 @@ export async function getConsultancyOverview(req: AuthenticatedRequest, res: Res
       recentActivities,
     ] = await Promise.all([
       prisma.consultancyLead.count(),
-      prisma.consultancyLead.count({ where: { status: ConsultancyLeadStatus.NEW } }),
+      prisma.consultancyLead.count({ where: { status: 'NEW' } }),
       prisma.consultancyClient.count({ where: { isActive: true } }),
       prisma.consultancyProject.count({ where: { status: { in: ['PLANNING', 'IN_PROGRESS'] } } }),
       prisma.pRGIAssistanceCase.count(),
       prisma.consultancySupportTicket.count({ where: { status: { in: ['OPEN', 'IN_PROGRESS'] } } }),
       prisma.consultancyPayment.aggregate({ _sum: { amount: true } }),
-      prisma.consultancyInvoice.count({ where: { status: InvoiceStatus.PENDING } }),
+      prisma.consultancyInvoice.count({ where: { status: 'PENDING' } }),
       prisma.consultancyLead.findMany({ orderBy: { createdAt: 'desc' }, take: 8 }),
       prisma.consultancyActivityLog.findMany({ orderBy: { createdAt: 'desc' }, take: 10 }),
     ]);
@@ -291,7 +296,7 @@ export async function convertLeadToClient(req: AuthenticatedRequest, res: Respon
 
     await prisma.consultancyLead.update({
       where: { id },
-      data: { status: ConsultancyLeadStatus.CONVERTED },
+      data: { status: 'CONVERTED' },
     });
 
     await logConsultancyActivity({
@@ -429,7 +434,7 @@ export async function createAdminMeeting(req: AuthenticatedRequest, res: Respons
     if (leadId) {
       await prisma.consultancyLead.update({
         where: { id: leadId },
-        data: { status: ConsultancyLeadStatus.CONSULTATION_SCHEDULED },
+        data: { status: 'CONSULTATION_SCHEDULED' },
       }).catch(() => {});
     }
     res.status(201).json({ success: true, data: meeting });
@@ -811,7 +816,7 @@ export async function recordAdminPayment(req: AuthenticatedRequest, res: Respons
     if (invoiceId) {
       await prisma.consultancyInvoice.update({
         where: { id: invoiceId },
-        data: { status: InvoiceStatus.PAID },
+        data: { status: 'PAID' },
       }).catch(() => {});
     }
     res.status(201).json({ success: true, data: payment });
