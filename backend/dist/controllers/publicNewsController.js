@@ -6,8 +6,10 @@ exports.getPublicCategories = getPublicCategories;
 exports.getBreakingNews = getBreakingNews;
 exports.getTrendingNews = getTrendingNews;
 exports.getPublicSettings = getPublicSettings;
+exports.translateNewsToHindi = translateNewsToHindi;
 const prisma_js_1 = require("../config/prisma.js");
 const client_1 = require("@prisma/client");
+const geminiService_js_1 = require("../services/geminiService.js");
 async function getPublicNews(req, res, next) {
     try {
         const page = Math.max(1, parseInt(req.query.page, 10) || 1);
@@ -293,6 +295,22 @@ async function getPublicSettings(req, res, next) {
             settingMap[s.key] = s.value;
         });
         res.json({ success: true, data: settingMap });
+    }
+    catch (error) {
+        next(error);
+    }
+}
+async function translateNewsToHindi(req, res, next) {
+    try {
+        const texts = Array.isArray(req.body?.texts)
+            ? req.body.texts.slice(0, 40).map((t) => String(t ?? ''))
+            : [];
+        if (texts.length === 0) {
+            res.json({ success: true, data: [] });
+            return;
+        }
+        const translated = await (0, geminiService_js_1.translateTextsToHindi)(texts);
+        res.json({ success: true, data: translated });
     }
     catch (error) {
         next(error);

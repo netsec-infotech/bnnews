@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Plus, Search, Edit, Trash2, CheckCircle2, Clock, Globe } from 'lucide-react';
+import { Plus, Search, Edit, Trash2, CheckCircle2, Clock, Globe, Eye } from 'lucide-react';
 import { NewsArticle, Category } from '../../../lib/types';
 import api from '../../../lib/api';
 import { useAuth } from '../../../context/AuthContext';
@@ -159,6 +159,7 @@ export default function AllNewsAdminPage() {
               <th className="py-3 px-3">કેટેગરી</th>
               <th className="py-3 px-3">સ્ત્રોત / લેખક</th>
               <th className="py-3 px-3">સ્થિતિ</th>
+              <th className="py-3 px-3">વાચકો (Views)</th>
               <th className="py-3 px-3">તારીખ</th>
               <th className="py-3 px-3 text-right">ક્રિયા</th>
             </tr>
@@ -166,13 +167,13 @@ export default function AllNewsAdminPage() {
           <tbody className="divide-y divide-gray-100">
             {loading ? (
               <tr>
-                <td colSpan={7} className="py-8 text-center text-gray-400">
+                <td colSpan={8} className="py-8 text-center text-gray-400">
                   લોડ થઈ રહ્યું છે...
                 </td>
               </tr>
             ) : articles.length === 0 ? (
               <tr>
-                <td colSpan={7} className="py-8 text-center text-gray-400">
+                <td colSpan={8} className="py-8 text-center text-gray-400">
                   કોઈ સમાચાર મળ્યા નથી.
                 </td>
               </tr>
@@ -228,6 +229,13 @@ export default function AllNewsAdminPage() {
                       }`}
                     >
                       {art.status}
+                    </span>
+                  </td>
+
+                  <td className="py-2.5 px-3">
+                    <span className="inline-flex items-center gap-1 text-xs font-bold text-gray-700">
+                      <Eye className="w-3.5 h-3.5 text-primary" />
+                      {(art.viewsCount ?? 0).toLocaleString('en-IN')}
                     </span>
                   </td>
 

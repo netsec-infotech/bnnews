@@ -6,6 +6,7 @@ exports.handleRewriteNews = handleRewriteNews;
 exports.handleTranslateNews = handleTranslateNews;
 exports.handleGenerateHeadlines = handleGenerateHeadlines;
 exports.handleSummarizeNews = handleSummarizeNews;
+exports.handleGenerateNewsImage = handleGenerateNewsImage;
 const geminiService_js_1 = require("../services/geminiService.js");
 async function handleGenerateNews(req, res) {
     try {
@@ -120,5 +121,19 @@ async function handleSummarizeNews(req, res) {
     catch (error) {
         console.error('Gemini summarize error:', error);
         return res.status(500).json({ success: false, message: error.message || 'સારાંશ બનાવવામાં ક્ષતિ આવી.' });
+    }
+}
+async function handleGenerateNewsImage(req, res) {
+    try {
+        const { prompt } = req.body;
+        if (!prompt || String(prompt).trim().length < 3) {
+            return res.status(400).json({ success: false, message: 'છબી બનાવવા માટે હેડલાઇન અથવા પ્રોમ્પ્ટ જરૂરી છે.' });
+        }
+        const result = await (0, geminiService_js_1.generateNewsImage)(String(prompt));
+        return res.json({ success: true, data: result });
+    }
+    catch (error) {
+        console.error('Gemini image generation error:', error);
+        return res.status(500).json({ success: false, message: error.message || 'AI છબી બનાવવામાં ક્ષતિ આવી.' });
     }
 }

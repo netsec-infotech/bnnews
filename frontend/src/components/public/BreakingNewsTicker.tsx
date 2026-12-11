@@ -5,8 +5,15 @@ import Link from 'next/link';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { BreakingNewsItem } from '../../lib/types';
 import api from '../../lib/api';
+import { useSiteLanguage, useHindiText } from '../../lib/useLanguage';
+
+function TickerHeadline({ text }: { text: string }) {
+  const translated = useHindiText(text);
+  return <span>{translated}</span>;
+}
 
 export const BreakingNewsTicker: React.FC = () => {
+  const { lang } = useSiteLanguage();
   const [breakingItems, setBreakingItems] = useState<BreakingNewsItem[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -44,7 +51,7 @@ export const BreakingNewsTicker: React.FC = () => {
         <div className="relative shrink-0">
           <div className="bg-breaking text-white font-gujarati font-extrabold text-xs md:text-sm px-4 py-1.5 rounded-l-md shadow-xs skew-x-[-12deg] inline-block">
             <span className="skew-x-[12deg] inline-block tracking-wide">
-              બ્રેકિંગ સમાચાર
+              {lang === 'hi' ? 'ब्रेकिंग न्यूज़' : 'બ્રેકિંગ સમાચાર'}
             </span>
           </div>
         </div>
@@ -59,7 +66,7 @@ export const BreakingNewsTicker: React.FC = () => {
                 className="inline-flex items-center gap-2 hover:text-breaking transition-colors shrink-0"
               >
                 <span className="w-2 h-2 rounded-full bg-breaking shrink-0"></span>
-                <span>{item.title}</span>
+                <TickerHeadline text={item.title} />
               </Link>
             ))}
           </div>

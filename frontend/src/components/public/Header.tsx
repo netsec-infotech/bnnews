@@ -14,9 +14,11 @@ import {
   Play,
 } from 'lucide-react';
 import BrandLogo from '../common/BrandLogo';
+import { useSiteLanguage } from '../../lib/useLanguage';
 
 export const Header: React.FC = () => {
   const router = useRouter();
+  const { lang, setLanguage } = useSiteLanguage();
   const [searchQuery, setSearchQuery] = useState('');
   const [currentDate, setCurrentDate] = useState('બુધવાર, 12 નવેમ્બર 2026');
 
@@ -68,6 +70,28 @@ export const Header: React.FC = () => {
             <div className="flex items-center gap-1 font-medium text-amber-600">
               <CloudSun className="w-4 h-4 text-amber-500" />
               <span className="font-sans font-bold text-gray-800">28°C</span>
+            </div>
+
+            {/* Language Switcher: Gujarati <-> Hindi */}
+            <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-bold">
+              <button
+                type="button"
+                onClick={() => setLanguage('gu')}
+                className={`px-2 py-0.5 rounded-md transition-colors ${
+                  lang === 'gu' ? 'bg-[#171F50] text-white' : 'text-slate-600 hover:text-[#171F50]'
+                }`}
+              >
+                ગુજરાતી
+              </button>
+              <button
+                type="button"
+                onClick={() => setLanguage('hi')}
+                className={`px-2 py-0.5 rounded-md transition-colors ${
+                  lang === 'hi' ? 'bg-[#ED1C2E] text-white' : 'text-slate-600 hover:text-[#ED1C2E]'
+                }`}
+              >
+                हिन्दी
+              </button>
             </div>
 
             {/* Social Icons matching user profiles */}

@@ -458,6 +458,7 @@ export default function CreateNewsPage() {
               value={featuredImage}
               onChange={setFeaturedImage}
               folder="news"
+              aiDefaultPrompt={titleGu}
             />
           </div>
         </div>

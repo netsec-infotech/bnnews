@@ -12,7 +12,7 @@ import { errorHandler } from './middleware/errorHandler.js';
 import authRoutes from './routes/authRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
 import publicRoutes from './routes/publicRoutes.js';
-import aiVideoNewsRoutes from './routes/aiVideoNewsRoutes.js';
+import { consultancyPublicRouter, consultancyAdminRouter } from './routes/consultancyRoutes.js';
 
 // Background Scheduler
 import { startRssCronScheduler } from './workers/rssWorker.js';
@@ -95,10 +95,13 @@ app.get(['/api/health', '/health'], (req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/auth', authRoutes);
 
+app.use('/api/admin/consultancy', consultancyAdminRouter);
+app.use('/admin/consultancy', consultancyAdminRouter);
+app.use('/api/consultancy', consultancyPublicRouter);
+app.use('/consultancy', consultancyPublicRouter);
+
 app.use('/api/admin', adminRoutes);
 app.use('/admin', adminRoutes);
-
-app.use(['/api/ai-video-news', '/ai-video-news', '/api/admin/ai-video-news', '/admin/ai-video-news'], aiVideoNewsRoutes);
 
 app.use('/api', publicRoutes);
 app.use('/', publicRoutes);

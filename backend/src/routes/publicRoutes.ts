@@ -6,6 +6,7 @@ import {
   getBreakingNews,
   getTrendingNews,
   getPublicSettings,
+  translateNewsToHindi,
 } from '../controllers/publicNewsController.js';
 
 // Phase 3: Public Advertisement Serving & Events
@@ -103,5 +104,8 @@ router.post('/videos/:id/view', recordVideoView);
 // Our Team Showcase
 router.get('/team', getPublicTeam);
 router.get('/team/:slug', getPublicTeamMemberBySlug);
+
+// Real-time Hindi Translation (cached)
+router.post('/translate/hindi', translateNewsToHindi);
 
 export default router;

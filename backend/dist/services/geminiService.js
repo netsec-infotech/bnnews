@@ -11,8 +11,13 @@ exports.rewriteNews = rewriteNews;
 exports.translateNews = translateNews;
 exports.generateHeadlines = generateHeadlines;
 exports.summarizeNews = summarizeNews;
+exports.translateTextsToHindi = translateTextsToHindi;
+exports.generateNewsImage = generateNewsImage;
 const generative_ai_1 = require("@google/generative-ai");
 const axios_1 = __importDefault(require("axios"));
+const fs_1 = __importDefault(require("fs"));
+const path_1 = __importDefault(require("path"));
+const sharp_1 = __importDefault(require("sharp"));
 const index_js_1 = require("../config/index.js");
 const prisma_js_1 = require("../config/prisma.js");
 let genAI = null;
@@ -367,4 +372,142 @@ Return strictly valid JSON:
         summary: parsed.summary || '',
         keyPoints: Array.isArray(parsed.keyPoints) ? parsed.keyPoints : [],
     };
+}
+const hindiTranslationCache = new Map();
+const MAX_HINDI_CACHE = 2500;
+/**
+ * 6. Batch translate Gujarati news headlines, descriptions, or HTML/body text into natural Hindi
+ * Uses in-memory cache so repeated news items return instantaneously.
+ */
+async function translateTextsToHindi(texts) {
+    if (!Array.isArray(texts) || texts.length === 0)
+        return [];
+    const results = [...texts];
+    const missingIndices = [];
+    const missingPayload = [];
+    for (let i = 0; i < texts.length; i++) {
+        const raw = (texts[i] || '').trim();
+        if (!raw) {
+            results[i] = '';
+            continue;
+        }
+        const cached = hindiTranslationCache.get(raw);
+        if (cached) {
+            results[i] = cached;
+        }
+        else {
+            missingIndices.push(i);
+            missingPayload.push(raw.slice(0, 6000));
+        }
+    }
+    if (missingPayload.length === 0)
+        return results;
+    try {
+        const prompt = `Translate each item in the following JSON array from Gujarati/English into natural, professional Hindi journalism style.
+Preserve any HTML tags if present. Keep exact array length (${missingPayload.length}).
+Input JSON array:
+${JSON.stringify(missingPayload)}
+
+Return strictly valid JSON:
+{
+  "translations": ["Hindi item 1", "..."]
+}`;
+        const rawText = await generateContentWithFallback(prompt);
+        const parsed = extractJsonFromResponse(rawText);
+        const translated = Array.isArray(parsed.translations) ? parsed.translations : [];
+        for (let j = 0; j < missingIndices.length; j++) {
+            const origIdx = missingIndices[j];
+            const origText = (texts[origIdx] || '').trim();
+            const hiText = typeof translated[j] === 'string' && translated[j].trim() ? translated[j].trim() : origText;
+            results[origIdx] = hiText;
+            if (hindiTranslationCache.size >= MAX_HINDI_CACHE) {
+                const firstKey = hindiTranslationCache.keys().next().value;
+                if (firstKey)
+                    hindiTranslationCache.delete(firstKey);
+            }
+            hindiTranslationCache.set(origText, hiText);
+        }
+    }
+    catch {
+        // Graceful fallback: return original text if translation service is unavailable
+    }
+    return results;
+}
+/**
+ * 7. Generate Editorial News Illustration Image using Gemini / Imagen on the active API key
+ */
+async function generateNewsImage(promptText) {
+    const { apiKey } = await getActiveGeminiConfig();
+    const cleanPrompt = `Professional photojournalism news editorial illustration, clean high-resolution 16:9 composition, no text or watermarks, realistic lighting: ${promptText.trim().slice(0, 400)}`;
+    // Discover available models on this API key
+    let allModels = [];
+    try {
+        const res = await axios_1.default.get(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}&pageSize=100`, { timeout: 10000 });
+        allModels = (res.data?.models || []).map((m) => String(m.name || '').replace(/^models\//, ''));
+    }
+    catch {
+        allModels = [];
+    }
+    let imgBase64 = '';
+    let modelUsed = '';
+    // 1. Try Imagen models (:predict)
+    const imagenCandidates = allModels.filter((m) => /imagen.*generate/i.test(m));
+    for (const model of imagenCandidates) {
+        try {
+            const res = await axios_1.default.post(`https://generativelanguage.googleapis.com/v1beta/models/${model}:predict?key=${encodeURIComponent(apiKey)}`, {
+                instances: [{ prompt: cleanPrompt }],
+                parameters: { sampleCount: 1, aspectRatio: '16:9' },
+            }, { timeout: 45000 });
+            const b64 = res.data?.predictions?.[0]?.bytesBase64Encoded;
+            if (b64) {
+                imgBase64 = b64;
+                modelUsed = model;
+                break;
+            }
+        }
+        catch {
+            // try next model
+        }
+    }
+    // 2. Try Gemini native image generation models (:generateContent with IMAGE modality)
+    if (!imgBase64) {
+        const geminiImgCandidates = [
+            ...allModels.filter((m) => /image/i.test(m) && !/imagen/i.test(m)),
+            'gemini-2.0-flash-exp-image-generation',
+            'gemini-2.5-flash-image',
+        ];
+        const uniqueCandidates = [...new Set(geminiImgCandidates)];
+        for (const model of uniqueCandidates) {
+            try {
+                const res = await axios_1.default.post(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+                    contents: [{ parts: [{ text: cleanPrompt }] }],
+                    generationConfig: { responseModalities: ['IMAGE', 'TEXT'] },
+                }, { timeout: 45000 });
+                const parts = res.data?.candidates?.[0]?.content?.parts || [];
+                const imgPart = parts.find((p) => p?.inlineData?.data);
+                if (imgPart?.inlineData?.data) {
+                    imgBase64 = imgPart.inlineData.data;
+                    modelUsed = model;
+                    break;
+                }
+            }
+            catch {
+                // try next model
+            }
+        }
+    }
+    if (!imgBase64) {
+        throw new Error('તમારા Gemini API Key પર Image Generation મોડેલ ઉપલબ્ધ નથી અથવા ક્વોટા સમાપ્ત થયો છે. કૃપા કરીને મેન્યુઅલ છબી અપલોડ કરો.');
+    }
+    const uploadDir = index_js_1.config.uploadDir || path_1.default.join(process.cwd(), 'uploads');
+    if (!fs_1.default.existsSync(uploadDir))
+        fs_1.default.mkdirSync(uploadDir, { recursive: true });
+    const fileName = `ai-news-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.webp`;
+    const outPath = path_1.default.join(uploadDir, fileName);
+    const rawBuf = Buffer.from(imgBase64, 'base64');
+    await (0, sharp_1.default)(rawBuf)
+        .resize(1200, 675, { fit: 'cover' })
+        .webp({ quality: 86 })
+        .toFile(outPath);
+    return { url: `/uploads/${fileName}`, modelUsed };
 }

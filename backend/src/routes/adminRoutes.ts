@@ -116,6 +116,7 @@ import {
   handleTranslateNews,
   handleGenerateHeadlines,
   handleSummarizeNews,
+  handleGenerateNewsImage,
 } from '../controllers/aiNewsController.js';
 
 // Module 10: Contact Enquiries Management
@@ -270,6 +271,7 @@ router.post('/ai/news/headline', requireRole(Role.SUPER_ADMIN, Role.ADMIN, Role.
 router.post('/ai/headlines', requireRole(Role.SUPER_ADMIN, Role.ADMIN, Role.EDITOR, Role.REPORTER), handleGenerateHeadlines);
 router.post('/ai/news/summarize', requireRole(Role.SUPER_ADMIN, Role.ADMIN, Role.EDITOR, Role.REPORTER), handleSummarizeNews);
 router.post('/ai/summary', requireRole(Role.SUPER_ADMIN, Role.ADMIN, Role.EDITOR, Role.REPORTER), handleSummarizeNews);
+router.post('/ai/generate-image', requireRole(Role.SUPER_ADMIN, Role.ADMIN, Role.EDITOR, Role.REPORTER), handleGenerateNewsImage);
 
 // 16. Contact Enquiries Management (Module 10)
 router.get('/contact-enquiries', getAdminEnquiries);

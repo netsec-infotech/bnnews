@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Upload, Image as ImageIcon, Film, X, Search, Check, Link as LinkIcon, FolderOpen, Loader2 } from 'lucide-react';
+import { Upload, Image as ImageIcon, Film, X, Search, Check, Link as LinkIcon, FolderOpen, Loader2, Sparkles } from 'lucide-react';
 import api from '../../lib/api';
 import { getMediaUrl } from '../../lib/media';
 import { MediaItem } from '../../lib/types';
@@ -15,6 +15,7 @@ interface MediaUploadPickerProps {
   helperText?: string;
   required?: boolean;
   folder?: string;
+  aiDefaultPrompt?: string;
 }
 
 export default function MediaUploadPicker({
@@ -25,9 +26,14 @@ export default function MediaUploadPicker({
   placeholder = 'અપલોડ કરો અથવા પસંદ કરો',
   helperText,
   required = false,
+  aiDefaultPrompt = '',
 }: MediaUploadPickerProps) {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [showManualUrl, setShowManualUrl] = useState(false);
+  const [showAiBox, setShowAiBox] = useState(false);
+  const [aiPrompt, setAiPrompt] = useState(aiDefaultPrompt);
+  const [generatingAi, setGeneratingAi] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [mediaList, setMediaList] = useState<MediaItem[]>([]);
   const [loadingMedia, setLoadingMedia] = useState(false);
@@ -56,6 +62,35 @@ export default function MediaUploadPicker({
       })
       .catch((err) => console.error('Failed to load media list:', err))
       .finally(() => setLoadingMedia(false));
+  };
+
+  useEffect(() => {
+    if (aiDefaultPrompt && !aiPrompt) {
+      setAiPrompt(aiDefaultPrompt);
+    }
+  }, [aiDefaultPrompt]);
+
+  const handleGenerateAiImage = async () => {
+    const promptToSend = (aiPrompt || aiDefaultPrompt).trim();
+    if (promptToSend.length < 3) {
+      setAiError('કૃપા કરીને છબી માટે હેડલાઇન અથવા વિગત લખો.');
+      return;
+    }
+    setAiError(null);
+    setGeneratingAi(true);
+    try {
+      const res = await api.post('/admin/ai/generate-image', { prompt: promptToSend });
+      if (res.data?.success && res.data.data?.url) {
+        onChange(res.data.data.url);
+        setShowAiBox(false);
+      } else {
+        setAiError(res.data?.message || 'AI છબી બની શકી નહીં.');
+      }
+    } catch (err: any) {
+      setAiError(err?.response?.data?.message || 'AI છબી બનાવવામાં ક્ષતિ આવી.');
+    } finally {
+      setGeneratingAi(false);
+    }
   };
 
   useEffect(() => {
@@ -169,7 +204,7 @@ export default function MediaUploadPicker({
                 </div>
                 <p className="text-[11px] text-gray-500 truncate font-mono">{value}</p>
 
-                <div className="flex items-center gap-2 pt-1">
+                <div className="flex flex-wrap items-center gap-2 pt-1">
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
@@ -188,6 +223,22 @@ export default function MediaUploadPicker({
                     <FolderOpen className="w-3 h-3" />
                     <span>લાઇબ્રેરીમાંથી બદલો</span>
                   </button>
+                  {acceptType !== 'video' && (
+                    <>
+                      <span className="text-gray-300">|</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!aiPrompt && aiDefaultPrompt) setAiPrompt(aiDefaultPrompt);
+                          setShowAiBox((s) => !s);
+                        }}
+                        className="text-xs font-bold text-purple-700 hover:underline flex items-center gap-1"
+                      >
+                        <Sparkles className="w-3 h-3" />
+                        <span>AI થી છબી બનાવો</span>
+                      </button>
+                    </>
+                  )}
                   <span className="text-gray-300">|</span>
                   <button
                     type="button"
@@ -233,6 +284,47 @@ export default function MediaUploadPicker({
                 <FolderOpen className="w-4 h-4 text-secondary" />
                 <span>લાઇબ્રેરીમાંથી પસંદ કરો (Select from List)</span>
               </button>
+
+              {acceptType !== 'video' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!aiPrompt && aiDefaultPrompt) setAiPrompt(aiDefaultPrompt);
+                    setShowAiBox((s) => !s);
+                  }}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-purple-600 to-indigo-600 text-white text-xs font-bold rounded-xl hover:opacity-95 transition-all shadow-xs"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  <span>AI થી છબી બનાવો</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {showAiBox && acceptType !== 'video' && (
+            <div className="mt-3 p-3 rounded-xl bg-purple-50 border border-purple-200 space-y-2">
+              <label className="block text-[11px] font-bold text-purple-900">
+                ✨ AI Image Prompt (સમાચાર મુજબ છબીનું વર્ણન):
+              </label>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  value={aiPrompt}
+                  onChange={(e) => setAiPrompt(e.target.value)}
+                  placeholder="દા.ત. ગુજરાતમાં શિયાળાની ઠંડી અને ધુમ્મસ..."
+                  className="flex-1 px-3 py-2 rounded-lg border border-purple-200 bg-white text-xs text-gray-800 outline-none focus:ring-2 focus:ring-purple-500"
+                />
+                <button
+                  type="button"
+                  disabled={generatingAi}
+                  onClick={handleGenerateAiImage}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-purple-700 hover:bg-purple-800 text-white text-xs font-bold disabled:opacity-60 shrink-0"
+                >
+                  {generatingAi ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                  <span>{generatingAi ? 'બની રહી છે...' : 'જનરેટ કરો'}</span>
+                </button>
+              </div>
+              {aiError && <p className="text-[11px] font-bold text-red-600">{aiError}</p>}
             </div>
           )}
 

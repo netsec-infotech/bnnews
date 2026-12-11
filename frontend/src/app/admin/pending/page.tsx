@@ -869,6 +869,7 @@ function PendingNewsContent() {
                     value={formFeaturedImage}
                     onChange={setFormFeaturedImage}
                     folder="news"
+                    aiDefaultPrompt={formHeadlineGu}
                   />
                 </div>
 

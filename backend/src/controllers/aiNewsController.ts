@@ -5,6 +5,7 @@ import {
   translateNews,
   generateHeadlines,
   summarizeNews,
+  generateNewsImage,
 } from '../services/geminiService.js';
 
 export async function handleGenerateNews(req: Request, res: Response) {
@@ -128,5 +129,19 @@ export async function handleSummarizeNews(req: Request, res: Response) {
   } catch (error: any) {
     console.error('Gemini summarize error:', error);
     return res.status(500).json({ success: false, message: error.message || 'સારાંશ બનાવવામાં ક્ષતિ આવી.' });
+  }
+}
+
+export async function handleGenerateNewsImage(req: Request, res: Response) {
+  try {
+    const { prompt } = req.body;
+    if (!prompt || String(prompt).trim().length < 3) {
+      return res.status(400).json({ success: false, message: 'છબી બનાવવા માટે હેડલાઇન અથવા પ્રોમ્પ્ટ જરૂરી છે.' });
+    }
+    const result = await generateNewsImage(String(prompt));
+    return res.json({ success: true, data: result });
+  } catch (error: any) {
+    console.error('Gemini image generation error:', error);
+    return res.status(500).json({ success: false, message: error.message || 'AI છબી બનાવવામાં ક્ષતિ આવી.' });
   }
 }

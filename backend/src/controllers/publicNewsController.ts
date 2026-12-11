@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../config/prisma.js';
 import { NewsStatus } from '@prisma/client';
+import { translateTextsToHindi } from '../services/geminiService.js';
 
 export async function getPublicNews(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
@@ -304,6 +305,24 @@ export async function getPublicSettings(req: Request, res: Response, next: NextF
     });
 
     res.json({ success: true, data: settingMap });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function translateNewsToHindi(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const texts = Array.isArray(req.body?.texts)
+      ? req.body.texts.slice(0, 40).map((t: unknown) => String(t ?? ''))
+      : [];
+
+    if (texts.length === 0) {
+      res.json({ success: true, data: [] });
+      return;
+    }
+
+    const translated = await translateTextsToHindi(texts);
+    res.json({ success: true, data: translated });
   } catch (error) {
     next(error);
   }

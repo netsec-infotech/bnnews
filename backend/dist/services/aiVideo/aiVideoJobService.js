@@ -131,8 +131,8 @@ async function processVideoJob(jobId, projectId, step) {
         });
         if (await isCancelled(jobId))
             return;
-        // STEP 5-12: Lip-Sync + News Footage + Assembly + Audio Mixing + Quality Control
-        await appendLog(projectId, 'STEP 9 — VIDEO ASSEMBLY', 'OK', 'Intro, Anchor Lip-Sync, B-Roll, Audio Mix અને Subtitles એસેમ્બલ થઈ રહ્યા છે...');
+        // STEP 5-12: Lip-Sync → (or) Manual FFmpeg Broadcast + News Footage + Assembly + Audio Mixing + Quality Control
+        await appendLog(projectId, 'STEP 9 — VIDEO ASSEMBLY', 'OK', 'Intro, Anchor Video / Manual Broadcast, B-Roll, Audio Mix અને Subtitles એસેમ્બલ થઈ રહ્યા છે...');
         const anchorImg = project.anchor?.avatarUrl ||
             (project.anchorMode === 'DHRUV' ? '/uploads/anchors/dhruv.jpg' : '/uploads/anchors/anaya.jpg');
         const subStyle = project.subtitleStyle || {};
@@ -143,8 +143,11 @@ async function processVideoJob(jobId, projectId, step) {
             breakingHeadlineGu: project.breakingHeadlineGu,
             locationGu,
             anchorGender: project.anchorMode === 'DHRUV' ? 'MALE' : 'FEMALE',
+            anchorName: project.anchorMode === 'DHRUV' ? 'ધ્રુવ (Dhruv)' : 'અનાયા (Anaya)',
             scriptExcerpt: project.scriptGu || project.headlineGu,
             anchorImageUrl: anchorImg,
+            uploadedAnchorVideoUrl: project.uploadedAnchorVideoUrl || null,
+            rawFootageUrl: project.rawFootageUrl || null,
             audioUrl,
             subtitleSrtUrl: srtUrl,
             articleImageUrl,
@@ -152,6 +155,7 @@ async function processVideoJob(jobId, projectId, step) {
             durationSec,
             burnInSubtitles: subStyle.burnIn !== false,
             bgMusicEnabled: project.bgMusicEnabled !== false,
+            allowManualFallback: true, // Auto-fall back to FFmpeg broadcast pipeline
         });
         if (!render.success) {
             await appendLog(projectId, 'STEP 11 — QUALITY CHECK', 'ERR', render.message);
@@ -169,7 +173,7 @@ async function processVideoJob(jobId, projectId, step) {
             data: {
                 videoUrl: render.videoUrl,
                 thumbnailUrl: render.thumbnailUrl || project.thumbnailUrl || anchorImg,
-                lipSyncProvider: render.lipSyncProvider || 'FFMPEG_AUDIO_REACTIVE_ANCHOR',
+                lipSyncProvider: render.lipSyncProvider || (render.usedManualFallback ? 'MANUAL_FFMPEG_BROADCAST' : 'FFMPEG_AUDIO_REACTIVE_ANCHOR'),
                 qcReportJson: render.qcReport || null,
                 audioDurationSec: render.qcReport?.durationSec ? Math.round(render.qcReport.durationSec) : durationSec,
                 status: client_1.AiVideoJobStatus.READY_FOR_REVIEW,

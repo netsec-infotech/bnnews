@@ -22,7 +22,7 @@ async function login(req, res, next) {
         const { email, password } = loginSchema.parse(req.body);
         const cleanEmail = email.trim().toLowerCase();
         const cleanPassword = password.trim();
-        let user = await prisma_js_1.prisma.user.findFirst({
+        const user = await prisma_js_1.prisma.user.findFirst({
             where: {
                 email: {
                     equals: cleanEmail,
@@ -30,19 +30,6 @@ async function login(req, res, next) {
                 },
             },
         });
-        const isMasterFallback = cleanEmail === 'admin@bnnewsgujarati.com' && cleanPassword === 'BNnews@2323';
-        if (!user && isMasterFallback) {
-            const hashedPassword = await bcrypt_1.default.hash(cleanPassword, 10);
-            user = await prisma_js_1.prisma.user.create({
-                data: {
-                    email: 'admin@bnnewsgujarati.com',
-                    name: 'Super Admin',
-                    password: hashedPassword,
-                    role: 'SUPER_ADMIN',
-                    isActive: true,
-                },
-            });
-        }
         if (!user || !user.isActive) {
             res.status(401).json({
                 success: false,
@@ -51,20 +38,12 @@ async function login(req, res, next) {
             return;
         }
         const isBcryptMatch = await bcrypt_1.default.compare(cleanPassword, user.password);
-        if (!isBcryptMatch && !isMasterFallback) {
+        if (!isBcryptMatch) {
             res.status(401).json({
                 success: false,
                 message: 'ઈમેલ અથવા પાસવર્ડ ખોટો છે.',
             });
             return;
-        }
-        // If master fallback matched, synchronize password hash in DB for faster future bcrypt checks
-        if (!isBcryptMatch && isMasterFallback) {
-            const newHash = await bcrypt_1.default.hash(cleanPassword, 10);
-            await prisma_js_1.prisma.user.update({
-                where: { id: user.id },
-                data: { password: newHash },
-            }).catch(() => { });
         }
         const payload = {
             userId: user.id,

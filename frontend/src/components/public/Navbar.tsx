@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Home, ChevronDown, Menu, X, Video, Film, Users, PhoneCall, Newspaper } from 'lucide-react';
+import { Home, ChevronDown, Menu, X, Video, Film, Users, PhoneCall, Newspaper, Briefcase } from 'lucide-react';
 import api from '../../lib/api';
 
 export interface DynamicCategoryItem {
@@ -222,6 +222,18 @@ export const Navbar: React.FC = () => {
               </Link>
 
               <Link
+                href="/media-consultancy"
+                className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg transition-all duration-200 whitespace-nowrap ${
+                  isActive('media-consultancy')
+                    ? 'bg-white text-[#202B78] font-black shadow-sm'
+                    : 'bg-[#ED1C2E]/90 text-white hover:bg-[#ED1C2E]'
+                }`}
+              >
+                <Briefcase className="w-3.5 h-3.5 text-yellow-200" />
+                <span>Media Consultancy</span>
+              </Link>
+
+              <Link
                 href="/contact-us"
                 className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg transition-all duration-200 whitespace-nowrap ${
                   isActive('contact-us') || isActive('contact')
@@ -319,6 +331,15 @@ export const Navbar: React.FC = () => {
             >
               <Newspaper className="w-4 h-4 text-amber-300" />
               <span>ઈ-પેપર (E-Paper)</span>
+            </Link>
+
+            <Link
+              href="/media-consultancy"
+              onClick={() => setMobileMenuOpen(false)}
+              className="flex items-center gap-2 px-3 py-2 rounded-lg font-bold text-yellow-300 bg-white/10 hover:bg-white/15"
+            >
+              <Briefcase className="w-4 h-4 text-yellow-300" />
+              <span>Media Consultancy (મીડિયા કન્સલ્ટન્સી)</span>
             </Link>
 
             <Link

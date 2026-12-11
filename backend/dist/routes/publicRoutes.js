@@ -61,4 +61,6 @@ router.post('/videos/:id/view', videoCMSController_js_1.recordVideoView);
 // Our Team Showcase
 router.get('/team', teamCMSController_js_1.getPublicTeam);
 router.get('/team/:slug', teamCMSController_js_1.getPublicTeamMemberBySlug);
+// Real-time Hindi Translation (cached)
+router.post('/translate/hindi', publicNewsController_js_1.translateNewsToHindi);
 exports.default = router;

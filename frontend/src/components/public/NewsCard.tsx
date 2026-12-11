@@ -4,6 +4,7 @@ import React from 'react';
 import Link from 'next/link';
 import { Clock, Eye } from 'lucide-react';
 import { NewsArticle } from '../../lib/types';
+import { useHindiText } from '../../lib/useLanguage';
 
 interface NewsCardProps {
   article: NewsArticle;
@@ -12,7 +13,10 @@ interface NewsCardProps {
 
 export const NewsCard: React.FC<NewsCardProps> = ({ article, variant = 'standard' }) => {
   const categorySlug = article.category?.slug || 'gujarat';
-  const categoryName = article.category?.nameGu || 'સમાચાર';
+  const rawCategoryName = article.category?.nameGu || 'સમાચાર';
+  const titleText = useHindiText(article.titleGu);
+  const descText = useHindiText(article.descriptionGu);
+  const categoryName = useHindiText(rawCategoryName);
   const detailUrl = `/${categorySlug}/${article.slug}`;
 
   // Time format
@@ -41,7 +45,7 @@ export const NewsCard: React.FC<NewsCardProps> = ({ article, variant = 'standard
         </div>
         <div className="flex-1 min-w-0">
           <h4 className="font-gujarati text-xs md:text-sm font-bold text-neutral-text line-clamp-2 group-hover:text-primary transition-colors leading-snug">
-            {article.titleGu}
+            {titleText}
           </h4>
           <span className="text-[11px] text-neutral-muted mt-1 block font-medium">
             {formattedDate}
@@ -73,11 +77,11 @@ export const NewsCard: React.FC<NewsCardProps> = ({ article, variant = 'standard
         <div className="flex-1 flex flex-col justify-between">
           <div>
             <h3 className="font-gujarati text-base font-bold text-neutral-text group-hover:text-primary transition-colors line-clamp-2 leading-snug">
-              {article.titleGu}
+              {titleText}
             </h3>
-            {article.descriptionGu && (
+            {descText && (
               <p className="font-gujarati text-xs text-neutral-muted line-clamp-2 mt-1.5 leading-relaxed">
-                {article.descriptionGu}
+                {descText}
               </p>
             )}
           </div>
@@ -126,11 +130,11 @@ export const NewsCard: React.FC<NewsCardProps> = ({ article, variant = 'standard
       <div className="p-4 flex-1 flex flex-col justify-between">
         <div>
           <h3 className="font-gujarati text-sm md:text-base font-bold text-neutral-text group-hover:text-primary transition-colors line-clamp-2 leading-snug">
-            {article.titleGu}
+            {titleText}
           </h3>
-          {article.descriptionGu && (
+          {descText && (
             <p className="font-gujarati text-xs text-neutral-muted line-clamp-2 mt-1.5 leading-relaxed font-normal">
-              {article.descriptionGu}
+              {descText}
             </p>
           )}
         </div>

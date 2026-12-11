@@ -13,6 +13,7 @@ const providerSettingsService_js_1 = require("./providerSettingsService.js");
 const lipSyncService_js_1 = require("./lipSyncService.js");
 const qualityControlService_js_1 = require("./qualityControlService.js");
 const ttsProviderService_js_1 = require("./ttsProviderService.js");
+const manualVideoService_js_1 = require("./manualVideoService.js");
 const execFileAsync = (0, util_1.promisify)(child_process_1.execFile);
 const VIDEO_DIR = path_1.default.join(process.cwd(), 'uploads', 'ai-videos');
 const TMP_DIR = path_1.default.join(process.cwd(), 'uploads', 'ai-tmp');
@@ -322,6 +323,36 @@ async function renderAiNewsVideo(input) {
                     : '16:9',
             });
             if (!lip.success) {
+                // ── MANUAL FALLBACK: No AI lip-sync/Veo available ──────────────────
+                // Build a full professional broadcast video using FFmpeg:
+                // anchor photo (animated) + news visual (Ken Burns) + BN News graphics
+                if (input.allowManualFallback !== false) {
+                    const manualRes = await (0, manualVideoService_js_1.generateManualBroadcastVideo)({
+                        projectId: input.projectId,
+                        headlineGu: input.headlineGu,
+                        breakingHeadlineGu: input.breakingHeadlineGu,
+                        locationGu: input.locationGu,
+                        anchorGender: input.anchorGender,
+                        anchorName: input.anchorName,
+                        anchorImagePath: anchorImgPath,
+                        audioPath,
+                        newsImagePath: input.articleImageUrl,
+                        rawVideoPath: input.rawFootageUrl ? resolveLocalUpload(input.rawFootageUrl) : null,
+                        format: input.format,
+                        subtitleSrtPath: resolveLocalUpload(input.subtitleSrtUrl),
+                        burnInSubtitles: input.burnInSubtitles,
+                    });
+                    return {
+                        success: manualRes.success,
+                        videoUrl: manualRes.videoUrl,
+                        thumbnailUrl: manualRes.thumbnailUrl,
+                        lipSyncProvider: 'MANUAL_FFMPEG_BROADCAST',
+                        usedManualFallback: true,
+                        message: manualRes.success
+                            ? `✅ BN News Manual Broadcast Video Ready — ${manualRes.message}`
+                            : `❌ Manual video fallback failed: ${manualRes.message}`,
+                    };
+                }
                 return {
                     success: false,
                     lipSyncProvider: lip.providerUsed,

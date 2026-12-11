@@ -581,28 +581,40 @@ async function publishProject(req, res, next) {
 async function uploadManualMediaForProject(req, res, next) {
     try {
         const { id } = req.params;
-        const kind = String(req.body.kind || 'audio'); // 'audio' | 'video'
+        const kind = String(req.body.kind || 'audio'); // 'audio' | 'video' | 'raw_footage'
         if (!req.file) {
             res.status(400).json({ success: false, message: 'ફાઇલ પસંદ કરો' });
             return;
         }
-        const subDir = kind === 'video' ? 'ai-videos' : 'ai-audio';
+        let subDir = 'ai-audio';
+        if (kind === 'video')
+            subDir = 'ai-videos';
+        else if (kind === 'raw_footage')
+            subDir = 'ai-videos/raw';
         const destDir = path_1.default.join(process.cwd(), 'uploads', subDir);
         if (!fs_1.default.existsSync(destDir))
             fs_1.default.mkdirSync(destDir, { recursive: true });
-        const ext = path_1.default.extname(req.file.originalname || '') || (kind === 'video' ? '.mp4' : '.mp3');
+        const ext = path_1.default.extname(req.file.originalname || '') || (kind === 'audio' ? '.mp3' : '.mp4');
         const destName = `manual_${id}_${Date.now()}${ext}`;
         fs_1.default.renameSync(req.file.path, path_1.default.join(destDir, destName));
         const relUrl = `/uploads/${subDir}/${destName}`;
-        const data = kind === 'video'
-            ? { videoUrl: relUrl, status: client_1.AiVideoJobStatus.READY_FOR_REVIEW, progress: 100 }
-            : { audioUrl: relUrl, status: client_1.AiVideoJobStatus.AUDIO_GENERATED, progress: 50 };
+        let data;
+        if (kind === 'video') {
+            data = { videoUrl: relUrl, status: client_1.AiVideoJobStatus.READY_FOR_REVIEW, progress: 100 };
+        }
+        else if (kind === 'raw_footage') {
+            // Store raw B-roll footage URL; actual generation happens on next render
+            data = { rawFootageUrl: relUrl };
+        }
+        else {
+            data = { audioUrl: relUrl, status: client_1.AiVideoJobStatus.AUDIO_GENERATED, progress: 50 };
+        }
         const updated = await prisma_js_1.prisma.aiVideoProject.update({
             where: { id },
             data,
             include: { anchor: true, voiceProfile: true },
         });
-        res.json({ success: true, message: 'ફાઇલ સફળતાપૂર્વક અપલોડ થઈ ગઈ!', data: updated });
+        res.json({ success: true, message: 'ફાઇલ સફળતાપૂર્વક અપલોડ થઈ ગઈ!', relUrl, data: updated });
     }
     catch (err) {
         next(err);

@@ -447,7 +447,7 @@ model AdPopup {
   description        String?
   descriptionGu      String?     @map("description_gu")
   mediaUrl           String      @map("media_url")
-  ctaButton          String      @default("વધુ વિગતો જુઓ") @map("cta_button")
+  ctaButton          String      @default("àªµàª§à« àªµàª¿àª—àª¤à«‹ àªœà«àª“") @map("cta_button")
   destinationUrl     String      @map("destination_url")
   delaySeconds       Int         @default(3) @map("delay_seconds")
   frequencyCap       String      @default("ONCE_PER_SESSION") @map("frequency_cap")
@@ -536,7 +536,7 @@ model SocialPost {
   mediaUrl     String?   @map("media_url")
   thumbnailUrl String?   @map("thumbnail_url")
   mediaType    String?   @default("POST") @map("media_type") // "POST", "VIDEO", "REEL", "SHORTS"
-  authorName   String?   @default("BN NEWS ગુજરાતી") @map("author_name")
+  authorName   String?   @default("BN NEWS àª—à«àªœàª°àª¾àª¤à«€") @map("author_name")
   isActive     Boolean   @default(true) @map("is_active")
   publishedAt  DateTime? @map("published_at")
   metadata     Json?
@@ -630,7 +630,7 @@ model YouTubeLiveSetting {
   liveVideoId        String?  @map("live_video_id")
   isLive             Boolean  @default(true) @map("is_live")
   upcomingStreamId   String?  @map("upcoming_stream_id")
-  streamTitle        String?  @default("BN NEWS ગુજરાતી - LIVE 24x7 પ્રસારણ") @map("stream_title")
+  streamTitle        String?  @default("BN NEWS àª—à«àªœàª°àª¾àª¤à«€ - LIVE 24x7 àªªà«àª°àª¸àª¾àª°àª£") @map("stream_title")
   streamThumbnail    String?  @map("stream_thumbnail")
   fallbackEmbedUrl   String?  @default("https://www.youtube.com/embed/live_stream?channel=") @map("fallback_embed_url")
   updatedAt          DateTime @updatedAt @map("updated_at")
@@ -668,8 +668,8 @@ model TeamMember {
   bio             String?        @db.Text
   bioGu           String?        @db.Text @map("bio_gu")
   experienceYears Int            @default(5) @map("experience_years")
-  district        String?        @default("વડોદરા")
-  languages       String[]       @default(["ગુજરાતી", "હિન્દી", "અંગ્રેજી"])
+  district        String?        @default("àªµàª¡à«‹àª¦àª°àª¾")
+  languages       String[]       @default(["àª—à«àªœàª°àª¾àª¤à«€", "àª¹àª¿àª¨à«àª¦à«€", "àª…àª‚àª—à«àª°à«‡àªœà«€"])
   email           String?
   phone           String?
   facebookUrl     String?        @map("facebook_url")
@@ -697,15 +697,15 @@ model Reporter {
   id              String    @id @default(uuid())
   name            String
   slug            String    @unique
-  designation     String    @default("પત્રકાર (News Reporter)")
+  designation     String    @default("àªªàª¤à«àª°àª•àª¾àª° (News Reporter)")
   profileImage    String?   @map("profile_image")
   biography       String?   @db.Text
-  location        String?   @default("ગુજરાત")
+  location        String?   @default("àª—à«àªœàª°àª¾àª¤")
   email           String?
   phone           String?
-  experience      String?   @default("3+ વર્ષ")
-  languages       String[]  @default(["ગુજરાતી"])
-  specialization  String?   @default("રાજકીય અને સ્થાનિક સમાચાર")
+  experience      String?   @default("3+ àªµàª°à«àª·")
+  languages       String[]  @default(["àª—à«àªœàª°àª¾àª¤à«€"])
+  specialization  String?   @default("àª°àª¾àªœàª•à«€àª¯ àª…àª¨à«‡ àª¸à«àª¥àª¾àª¨àª¿àª• àª¸àª®àª¾àªšàª¾àª°")
   socialLinks     Json?     @map("social_links")
   status          String    @default("ACTIVE") // ACTIVE | INACTIVE
   isFeatured      Boolean   @default(false) @map("is_featured")
@@ -744,188 +744,362 @@ model ContactEnquiry {
   @@map("contact_enquiries")
 }
 
+
 // ==========================================
-// AI VIDEO NEWS STUDIO (Module 11)
+// BN MEDIA CONSULTANCY VERTICAL
 // ==========================================
 
-enum AiAnchorGender {
-  FEMALE
-  MALE
+enum ConsultancyLeadStatus {
+  NEW
+  CONTACTED
+  CONSULTATION_SCHEDULED
+  QUALIFIED
+  PROPOSAL_SENT
+  NEGOTIATION
+  CONVERTED
+  LOST
 }
 
-enum AiAnchorMode {
-  ANAYA
-  DHRUV
-  CONVERSATION
+enum ConsultancyProjectType {
+  PRINT_NEWSPAPER
+  MAGAZINE_PERIODICAL
+  DIGITAL_NEWS_PORTAL
+  YOUTUBE_NEWS_CHANNEL
+  TELEVISION_NEWS_STUDIO
+  EXISTING_MEDIA_EXPANSION
+  OTHER
 }
 
-enum AiVideoFormat {
-  YOUTUBE_16_9
-  REELS_9_16
-  SHORTS_9_16
-  FACEBOOK_16_9
-  FACEBOOK_9_16
-}
-
-enum AiVideoJobStatus {
-  DRAFT
-  SCRIPT_GENERATED
-  AUDIO_GENERATED
-  VIDEO_PROCESSING
-  RENDERING
-  READY_FOR_REVIEW
+enum PRGIWorkflowStage {
+  INITIAL_CONSULTATION
+  DOCUMENT_COLLECTION
+  TITLE_PREPARATION
+  OWNER_PART_A
+  PUBLISHER_PART_B
+  PRINTER_CONFIRMATION
+  APPLICATION_SUBMITTED
+  UNDER_AUTHORITY_REVIEW
+  CLARIFICATION_REQUIRED
   APPROVED
-  PUBLISHED
-  FAILED
-  CANCELLED
+  CLOSED
 }
 
-model AiAnchor {
-  id                   String         @id @default(uuid())
-  slug                 String         @unique // 'anaya' | 'dhruv'
-  name                 String
-  nameGu               String         @map("name_gu")
-  gender               AiAnchorGender
-  roleTitle            String         @map("role_title")
-  language             String         @default("gu")
-  avatarUrl            String         @map("avatar_url")
-  studioBackgroundUrl  String?        @map("studio_background_url")
-  voiceCharacteristics String         @db.Text @map("voice_characteristics")
-  visualIdentity       String         @db.Text @map("visual_identity")
-  defaultTtsProvider   String         @default("VOICEBOX") @map("default_tts_provider")
-  defaultVoiceId       String?        @map("default_voice_id")
-  defaultSpeed         Float          @default(1.0) @map("default_speed")
-  defaultPitch         Float          @default(1.0) @map("default_pitch")
-  isDefault            Boolean        @default(true) @map("is_default")
-  isActive             Boolean        @default(true) @map("is_active")
-  createdAt            DateTime       @default(now()) @map("created_at")
-  updatedAt            DateTime       @updatedAt @map("updated_at")
+model ConsultancyService {
+  id            String   @id @default(uuid())
+  slug          String   @unique
+  categoryCode  String   @map("category_code") // STARTUP | PRGI | DIGITAL | STUDIO | TRAINING | SUPPORT
+  title         String
+  titleGu       String   @map("title_gu")
+  shortDesc     String   @db.Text @map("short_desc")
+  shortDescGu   String   @db.Text @map("short_desc_gu")
+  deliverables  Json?
+  startingPrice Int?     @map("starting_price")
+  priceNote     String?  @map("price_note")
+  sortOrder     Int      @default(0) @map("sort_order")
+  isActive      Boolean  @default(true) @map("is_active")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
 
-  projects             AiVideoProject[]
+  proposalItems ProposalItem[]
 
-  @@map("ai_anchors")
+  @@index([categoryCode, isActive])
+  @@map("consultancy_services")
 }
 
-model AiVoiceProfile {
-  id                String         @id @default(uuid())
-  name              String
-  nameGu            String?        @map("name_gu")
-  provider          String         @default("LOCAL_TTS") // VOICEBOX | INDIGF5 | MAYA2 | LOCAL_TTS | EXTERNAL_API
-  providerVoiceId   String?        @map("provider_voice_id")
-  gender            AiAnchorGender
-  language          String         @default("gu")
-  sampleUrl         String?        @map("sample_url")
-  sampleDurationSec Int?           @map("sample_duration_sec")
-  isCloned          Boolean        @default(false) @map("is_cloned")
-  consentConfirmed  Boolean        @default(false) @map("consent_confirmed")
-  consentNote       String?        @db.Text @map("consent_note")
-  consentRecordedBy String?        @map("consent_recorded_by")
-  consentAt         DateTime?      @map("consent_at")
-  isActive          Boolean        @default(true) @map("is_active")
-  createdAt         DateTime       @default(now()) @map("created_at")
-  updatedAt         DateTime       @updatedAt @map("updated_at")
+model ConsultancyLead {
+  id                  String                 @id @default(uuid())
+  enquiryCode         String                 @unique @map("enquiry_code")
+  fullName            String                 @map("full_name")
+  mobile              String
+  email               String
+  cityState           String                 @map("city_state")
+  preferredLanguage   String                 @default("Gujarati") @map("preferred_language")
+  projectType         ConsultancyProjectType @default(DIGITAL_NEWS_PORTAL) @map("project_type")
+  proposedName        String?                @map("proposed_name")
+  existingStatus      String?                @map("existing_status")
+  servicesRequired    Json                   @map("services_required")
+  budgetRange         String?                @map("budget_range")
+  expectedLaunchDate  String?                @map("expected_launch_date")
+  requirements        String?                @db.Text
+  consentAccepted     Boolean                @default(true) @map("consent_accepted")
+  consentAt           DateTime               @default(now()) @map("consent_at")
+  ipAddress           String?                @map("ip_address")
+  status              ConsultancyLeadStatus  @default(NEW)
+  assignedToId        String?                @map("assigned_to_id")
+  notes               String?                @db.Text
+  callHistoryJson     Json?                  @map("call_history_json")
+  userId              String?                @map("user_id")
+  createdAt           DateTime               @default(now()) @map("created_at")
+  updatedAt           DateTime               @updatedAt @map("updated_at")
 
-  projects          AiVideoProject[]
-
-  @@index([provider, isActive])
-  @@map("ai_voice_profiles")
-}
-
-model AiVideoProject {
-  id                  String           @id @default(uuid())
-  newsId              String?          @map("news_id")
-  categoryId          String?          @map("category_id")
-  sourceName          String?          @map("source_name")
-  sourceUrl           String?          @map("source_url")
-  sourcePublishedAt   DateTime?        @map("source_published_at")
-  originalHeadline    String?          @db.Text @map("original_headline")
-  originalContent     String?          @db.Text @map("original_content")
-  isSensitive         Boolean          @default(false) @map("is_sensitive")
-
-  // AI Generated Script
-  headlineGu          String           @map("headline_gu")
-  breakingHeadlineGu  String?          @map("breaking_headline_gu")
-  introGu             String?          @db.Text @map("intro_gu")
-  scriptGu            String?          @db.Text @map("script_gu")
-  closingGu           String?          @db.Text @map("closing_gu")
-  speakerSegments     Json?            @map("speaker_segments")
-  scriptStyle         String           @default("Regular News") @map("script_style")
-  llmProvider         String?          @map("llm_provider")
-
-  // Anchor & Voice Settings
-  anchorMode          AiAnchorMode     @default(ANAYA) @map("anchor_mode")
-  anchorId            String?          @map("anchor_id")
-  voiceProfileId      String?          @map("voice_profile_id")
-  voiceSpeed          Float            @default(1.0) @map("voice_speed")
-  voicePitch          Float            @default(1.0) @map("voice_pitch")
-  voiceEmotion        String?          @default("neutral") @map("voice_emotion")
-
-  // Format & Production Settings
-  format              AiVideoFormat    @default(YOUTUBE_16_9)
-  targetDurationSec   Int              @default(60) @map("target_duration_sec")
-  backgroundTheme     String           @default("BN_STUDIO_NAVY_RED") @map("background_theme")
-  subtitleStyle       Json?            @map("subtitle_style")
-
-  // Generated Assets
-  audioUrl            String?          @map("audio_url")
-  audioDurationSec    Int?             @map("audio_duration_sec")
-  videoUrl            String?          @map("video_url")
-  thumbnailUrl        String?          @map("thumbnail_url")
-  subtitleSrtUrl      String?          @map("subtitle_srt_url")
-  subtitlesJson       Json?            @map("subtitles_json")
-  visualsJson         Json?            @map("visuals_json")
-  timelineJson        Json?            @map("timeline_json")
-  storyboardJson      Json?            @map("storyboard_json")
-  timelineTracksJson  Json?            @map("timeline_tracks_json")
-  qcReportJson        Json?            @map("qc_report_json")
-  generationLogsJson  Json?            @map("generation_logs_json")
-  lipSyncProvider     String?          @map("lip_sync_provider")
-  bgMusicEnabled      Boolean          @default(true) @map("bg_music_enabled")
-
-  // Social Metadata
-  socialCaption       String?          @db.Text @map("social_caption")
-  socialHashtags      String?          @map("social_hashtags")
-  socialDescription   String?          @db.Text @map("social_description")
-
-  // Workflow Status & Approval
-  status              AiVideoJobStatus @default(DRAFT)
-  progress            Int              @default(0)
-  errorMessage        String?          @db.Text @map("error_message")
-  createdById         String?          @map("created_by_id")
-  approvedById        String?          @map("approved_by_id")
-  approvedAt          DateTime?        @map("approved_at")
-  publishedAt         DateTime?        @map("published_at")
-  publishedVideoId    String?          @map("published_video_id")
-  createdAt           DateTime         @default(now()) @map("created_at")
-  updatedAt           DateTime         @updatedAt @map("updated_at")
-
-  anchor              AiAnchor?        @relation(fields: [anchorId], references: [id], onDelete: SetNull)
-  voiceProfile        AiVoiceProfile?  @relation(fields: [voiceProfileId], references: [id], onDelete: SetNull)
-  jobs                AiVideoJob[]
+  client              ConsultancyClient?
+  meetings            ConsultationMeeting[]
+  proposals           ConsultancyProposal[]
 
   @@index([status, createdAt])
-  @@index([anchorMode, format])
-  @@map("ai_video_projects")
+  @@index([email])
+  @@index([mobile])
+  @@map("consultancy_leads")
 }
 
-model AiVideoJob {
-  id           String           @id @default(uuid())
-  projectId    String           @map("project_id")
-  step         String           // SCRIPT | AUDIO | SUBTITLES | VIDEO_RENDER | FULL_PIPELINE
-  status       AiVideoJobStatus @default(DRAFT)
-  progress     Int              @default(0)
-  attemptCount Int              @default(1) @map("attempt_count")
-  errorLog     String?          @db.Text @map("error_log")
-  metadata     Json?
-  startedAt    DateTime?        @map("started_at")
-  completedAt  DateTime?        @map("completed_at")
-  createdAt    DateTime         @default(now()) @map("created_at")
-  updatedAt    DateTime         @updatedAt @map("updated_at")
+model ConsultancyClient {
+  id                String   @id @default(uuid())
+  leadId            String?  @unique @map("lead_id")
+  clientCode        String   @unique @map("client_code")
+  fullName          String   @map("full_name")
+  organizationName  String?  @map("organization_name")
+  publicationName   String?  @map("publication_name")
+  email             String
+  mobile            String
+  cityState         String?  @map("city_state")
+  agreedServices    Json?    @map("agreed_services")
+  assignedToId      String?  @map("assigned_to_id")
+  consentRecord     Boolean  @default(true) @map("consent_record")
+  notes             String?  @db.Text
+  isActive          Boolean  @default(true) @map("is_active")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
 
-  project      AiVideoProject   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  lead              ConsultancyLead?           @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  meetings          ConsultationMeeting[]
+  proposals         ConsultancyProposal[]
+  projects          ConsultancyProject[]
+  prgiCases         PRGIAssistanceCase[]
+  documents         ClientDocument[]
+  invoices          ConsultancyInvoice[]
+  payments          ConsultancyPayment[]
+  tickets           ConsultancySupportTicket[]
 
-  @@index([projectId, createdAt])
-  @@index([status])
-  @@map("ai_video_jobs")
+  @@index([email])
+  @@map("consultancy_clients")
 }
 
+model ConsultationMeeting {
+  id            String   @id @default(uuid())
+  leadId        String?  @map("lead_id")
+  clientId      String?  @map("client_id")
+  title         String
+  scheduledAt   DateTime @map("scheduled_at")
+  durationMin   Int      @default(30) @map("duration_min")
+  meetingMode   String   @default("PHONE_VIDEO") @map("meeting_mode") // PHONE_VIDEO | IN_PERSON | WHATSAPP
+  meetingLink   String?  @map("meeting_link")
+  consultantId  String?  @map("consultant_id")
+  status        String   @default("SCHEDULED") // SCHEDULED | COMPLETED | CANCELLED | RESCHEDULED
+  summaryNotes  String?  @db.Text @map("summary_notes")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  lead          ConsultancyLead?   @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  client        ConsultancyClient? @relation(fields: [clientId], references: [id], onDelete: SetNull)
+
+  @@index([scheduledAt, status])
+  @@map("consultation_meetings")
+}
+
+model ConsultancyProposal {
+  id              String   @id @default(uuid())
+  proposalNumber  String   @unique @map("proposal_number")
+  leadId          String?  @map("lead_id")
+  clientId        String?  @map("client_id")
+  title           String
+  customScope     String?  @db.Text @map("custom_scope")
+  deliverables    String?  @db.Text
+  milestonesText  String?  @db.Text @map("milestones_text")
+  consultancyFee  Int      @default(0) @map("consultancy_fee")
+  externalCosts   Int      @default(0) @map("external_costs")
+  totalAmount     Int      @default(0) @map("total_amount")
+  validUntil      DateTime? @map("valid_until")
+  status          String   @default("DRAFT") // DRAFT | SENT | ACCEPTED | REVISED | REJECTED
+  createdById     String?  @map("created_by_id")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  lead            ConsultancyLead?   @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  client          ConsultancyClient? @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  items           ProposalItem[]
+
+  @@index([status, createdAt])
+  @@map("consultancy_proposals")
+}
+
+model ProposalItem {
+  id          String   @id @default(uuid())
+  proposalId  String   @map("proposal_id")
+  serviceId   String?  @map("service_id")
+  label       String
+  description String?  @db.Text
+  amount      Int      @default(0)
+
+  proposal    ConsultancyProposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  service     ConsultancyService? @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+
+  @@map("consultancy_proposal_items")
+}
+
+model ConsultancyProject {
+  id                 String   @id @default(uuid())
+  projectCode        String   @unique @map("project_code")
+  clientId           String   @map("client_id")
+  title              String
+  scopeOfWork        String?  @db.Text @map("scope_of_work")
+  assignedTeam       String?  @map("assigned_team")
+  startDate          DateTime? @map("start_date")
+  expectedCompletion DateTime? @map("expected_completion")
+  status             String   @default("PLANNING") // PLANNING | IN_PROGRESS | ON_HOLD | COMPLETED | CANCELLED
+  progressPct        Int      @default(0) @map("progress_pct")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  client             ConsultancyClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  milestones         ProjectMilestone[]
+  tasks              ProjectTask[]
+  prgiCases          PRGIAssistanceCase[]
+  documents          ClientDocument[]
+
+  @@index([clientId, status])
+  @@map("consultancy_projects")
+}
+
+model ProjectMilestone {
+  id          String   @id @default(uuid())
+  projectId   String   @map("project_id")
+  title       String
+  dueDate     DateTime? @map("due_date")
+  status      String   @default("PENDING") // PENDING | IN_PROGRESS | COMPLETED
+  sortOrder   Int      @default(0) @map("sort_order")
+
+  project     ConsultancyProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@map("consultancy_project_milestones")
+}
+
+model ProjectTask {
+  id          String   @id @default(uuid())
+  projectId   String   @map("project_id")
+  title       String
+  assignee    String?
+  priority    String   @default("MEDIUM") // LOW | MEDIUM | HIGH
+  status      String   @default("TODO") // TODO | IN_PROGRESS | DONE
+  dueDate     DateTime? @map("due_date")
+
+  project     ConsultancyProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@map("consultancy_project_tasks")
+}
+
+model PRGIAssistanceCase {
+  id                    String            @id @default(uuid())
+  caseCode              String            @unique @map("case_code")
+  clientId              String            @map("client_id")
+  projectId             String?           @map("project_id")
+  titleOptions          Json              @map("title_options") // Array of proposed title strings
+  language              String            @default("Gujarati")
+  periodicity           String            @default("Daily") // Daily | Weekly | Fortnightly | Monthly
+  placeOfPublication    String            @map("place_of_publication")
+  ownershipType         String            @default("Individual") @map("ownership_type")
+  ownerApplicantName    String            @map("owner_applicant_name")
+  publisherName         String?           @map("publisher_name")
+  printerName           String?           @map("printer_name")
+  applicationType       String            @default("New Title Registration") @map("application_type")
+  arnNumber             String?           @map("arn_number")
+  submissionDate        DateTime?         @map("submission_date")
+  currentStage          PRGIWorkflowStage @default(INITIAL_CONSULTATION) @map("current_stage")
+  officialPortalStatus  String?           @map("official_portal_status")
+  pendingDocumentation  String?           @db.Text @map("pending_documentation")
+  correctionRequests    String?           @db.Text @map("correction_requests")
+  clientApprovedNotes   String?           @db.Text @map("client_approved_notes")
+  nextFollowUpDate      DateTime?         @map("next_follow_up_date")
+  createdAt             DateTime          @default(now()) @map("created_at")
+  updatedAt             DateTime          @updatedAt @map("updated_at")
+
+  client                ConsultancyClient   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  project               ConsultancyProject? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  @@index([currentStage, nextFollowUpDate])
+  @@map("prgi_assistance_cases")
+}
+
+model ClientDocument {
+  id            String   @id @default(uuid())
+  clientId      String   @map("client_id")
+  projectId     String?  @map("project_id")
+  title         String
+  docType       String   @default("GENERAL") @map("doc_type") // IDENTITY | PRGI_SUPPORTING | AGREEMENT | INVOICE | GENERAL
+  fileUrl       String   @map("file_url")
+  isSensitive   Boolean  @default(false) @map("is_sensitive")
+  uploadedById  String?  @map("uploaded_by_id")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  client        ConsultancyClient   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  project       ConsultancyProject? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  @@index([clientId, isSensitive])
+  @@map("consultancy_client_documents")
+}
+
+model ConsultancyInvoice {
+  id            String        @id @default(uuid())
+  invoiceNumber String        @unique @map("invoice_number")
+  clientId      String        @map("client_id")
+  description   String
+  consultancyFee Int          @default(0) @map("consultancy_fee")
+  govtExternalFee Int         @default(0) @map("govt_external_fee")
+  totalAmount   Int           @default(0) @map("total_amount")
+  dueDate       DateTime?     @map("due_date")
+  status        InvoiceStatus @default(PENDING)
+  createdAt     DateTime      @default(now()) @map("created_at")
+  updatedAt     DateTime      @updatedAt @map("updated_at")
+
+  client        ConsultancyClient    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  payments      ConsultancyPayment[]
+
+  @@map("consultancy_invoices")
+}
+
+model ConsultancyPayment {
+  id            String   @id @default(uuid())
+  clientId      String   @map("client_id")
+  invoiceId     String?  @map("invoice_id")
+  amount        Int
+  paymentMethod String   @default("BANK_TRANSFER") @map("payment_method")
+  referenceNo   String?  @map("reference_no")
+  paidAt        DateTime @default(now()) @map("paid_at")
+  verifiedById  String?  @map("verified_by_id")
+  notes         String?  @db.Text
+
+  client        ConsultancyClient   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  invoice       ConsultancyInvoice? @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+
+  @@map("consultancy_payments")
+}
+
+model ConsultancySupportTicket {
+  id          String   @id @default(uuid())
+  ticketCode  String   @unique @map("ticket_code")
+  clientId    String   @map("client_id")
+  subject     String
+  description String   @db.Text
+  priority    String   @default("MEDIUM") // LOW | MEDIUM | HIGH | URGENT
+  status      String   @default("OPEN") // OPEN | IN_PROGRESS | RESOLVED | CLOSED
+  assignedTo  String?  @map("assigned_to")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  client      ConsultancyClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([status, priority])
+  @@map("consultancy_support_tickets")
+}
+
+model ConsultancyActivityLog {
+  id          String   @id @default(uuid())
+  entityType  String   @map("entity_type")
+  entityId    String   @map("entity_id")
+  action      String
+  actorId     String?  @map("actor_id")
+  detail      String?  @db.Text
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([entityType, entityId])
+  @@map("consultancy_activity_logs")
+}

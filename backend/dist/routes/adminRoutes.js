@@ -149,6 +149,7 @@ router.post('/ai/news/headline', (0, auth_js_1.requireRole)(client_1.Role.SUPER_
 router.post('/ai/headlines', (0, auth_js_1.requireRole)(client_1.Role.SUPER_ADMIN, client_1.Role.ADMIN, client_1.Role.EDITOR, client_1.Role.REPORTER), aiNewsController_js_1.handleGenerateHeadlines);
 router.post('/ai/news/summarize', (0, auth_js_1.requireRole)(client_1.Role.SUPER_ADMIN, client_1.Role.ADMIN, client_1.Role.EDITOR, client_1.Role.REPORTER), aiNewsController_js_1.handleSummarizeNews);
 router.post('/ai/summary', (0, auth_js_1.requireRole)(client_1.Role.SUPER_ADMIN, client_1.Role.ADMIN, client_1.Role.EDITOR, client_1.Role.REPORTER), aiNewsController_js_1.handleSummarizeNews);
+router.post('/ai/generate-image', (0, auth_js_1.requireRole)(client_1.Role.SUPER_ADMIN, client_1.Role.ADMIN, client_1.Role.EDITOR, client_1.Role.REPORTER), aiNewsController_js_1.handleGenerateNewsImage);
 // 16. Contact Enquiries Management (Module 10)
 router.get('/contact-enquiries', contactController_js_1.getAdminEnquiries);
 router.get('/contact-enquiries/:id', contactController_js_1.getEnquiryById);
